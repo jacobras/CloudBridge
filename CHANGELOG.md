@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Batch upload support for Dropbox and OneDrive:
+    - `BatchTextUploadCloudService.uploadTextFiles()` for Dropbox and OneDrive.
+    - `BatchBinaryUploadCloudService.uploadFiles()` for Dropbox.
+
+  See [Batch uploads](https://jacobras.github.io/CloudBridge/api/Files/#batch-uploads).
+
 ## [0.15.0] - 2026-11-27
 
 ### Changed

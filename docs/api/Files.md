@@ -141,7 +141,7 @@ try {
 * `mimeType` defaults to `application/octet-stream`. Dropbox doesn't store MIME types and ignores
   it.
 * `onProgress` is optional and useful to track how far uploads are progressing.
-  `totalBytes` is `sizeInBytes` if given, otherwise only known after the last chunk.
+  `entryTotalBytes` is `sizeInBytes` if given, otherwise only known after the last chunk.
 * WebDAV has no chunked uploads, so the content is streamed in a single request and `onProgress`
   is called once, when done.
 * `updateFile()` has as similar signature as `createFile()`.
@@ -163,6 +163,73 @@ try {
     // Handle...
 }
 ```
+
+## Batch uploads
+
+Some services can upload many files at once through a batch API. This saves requests and improves
+performance. Check for support with a cast:
+
+| Interface                       | Content             | Services          |
+|---------------------------------|---------------------|-------------------|
+| `BatchTextUploadCloudService`   | `String`            | Dropbox, OneDrive |
+| `BatchBinaryUploadCloudService` | `kotlinx.io.Source` | Dropbox           |
+
+### Text example
+
+```kotlin
+val batchService = service as? BatchTextUploadCloudService
+if (batchService != null) {
+    val results = batchService.uploadTextFiles(
+        listOf(
+            BatchTextUploadEntry.Create("/Notes/a.txt".asFilePath(), content = "First"),
+            BatchTextUploadEntry.Update(existingFileId, content = "Second")
+        )
+    )
+    for (result in results) {
+        when (result) {
+            is BatchUploadResult.Success -> println("Uploaded ${result.file.path}")
+            is BatchUploadResult.Failure -> println("Failed ${result.entry}: ${result.error}")
+        }
+    }
+}
+```
+
+### Binary example
+
+```kotlin
+val batchService = service as? BatchBinaryUploadCloudService
+if (batchService != null) {
+    val results = batchService.uploadFiles(
+        entries = listOf(
+            BatchBinaryUploadEntry.Create(
+                path = "/Photos/a.jpg".asFilePath(),
+                source = { SystemFileSystem.source(Path("a.jpg")).buffered() },
+                sizeInBytes = SystemFileSystem.metadataOrNull(Path("a.jpg"))?.size
+            ),
+            BatchBinaryUploadEntry.Update(
+                id = existingFileId,
+                source = { SystemFileSystem.source(Path("b.jpg")).buffered() },
+                sizeInBytes = SystemFileSystem.metadataOrNull(Path("b.jpg"))?.size
+            )
+        ),
+        onProgress = { println("Sent ${it.batchBytesSent} of ${it.batchTotalBytes} bytes") }
+    )
+}
+```
+
+* Results are in the same order as the entries. One failing entry doesn't stop the others, and
+  errors are returned in `BatchUploadResult.Failure` instead of thrown.
+* Services without a batch API don't implement these interfaces. Upload files concurrently with
+  `createFile()` there. The usual [rate limits](RateLimiting.md) are automatically enforced.
+* `onProgress` reports per file (`entryBytesSent`, `entryTotalBytes`) and for the whole batch
+  (`batchBytesSent`, `batchTotalBytes`, `filesUploaded`).
+* **Dropbox** uploads the content of every file in an upload session, then commits up to 1000
+  files in one request.
+* **OneDrive** sends up to 20 files per request
+  ([Graph limit](https://learn.microsoft.com/en-us/graph/json-batching)), and at most about 3.5 MB
+  per request, as Graph limits write requests to
+  [4 MB](https://learn.microsoft.com/en-us/graph/use-the-api). A file that doesn't fit in a batch
+  on its own is uploaded in a separate request. Rate-limited files are retried in a new batch.
 
 ## Downloading a file
 

@@ -17,6 +17,7 @@ import de.jensklingenberg.ktorfit.http.Url
 import io.ktor.client.statement.HttpStatement
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import nl.jacobras.cloudbridge.auth.TokenResponse
 import nl.jacobras.cloudbridge.service.LIST_PAGE_SIZE
 
@@ -167,6 +168,71 @@ internal interface OneDriveApi {
 
 @Suppress("CanConvertToMultiDollarString")
 internal val PAGE_SIZE_QUERY = mapOf("\$top" to LIST_PAGE_SIZE.toString())
+
+/**
+ * Body of a `POST v1.0/$batch` request. Not in [OneDriveApi], because Ktorfit would turn
+ * `$batch` into a string template.
+ *
+ * Docs: https://learn.microsoft.com/en-us/graph/json-batching
+ */
+@Serializable
+internal data class GraphBatchRequest(
+    @SerialName("requests")
+    val requests: List<GraphBatchSubRequest>
+)
+
+@Serializable
+internal data class GraphBatchSubRequest(
+
+    /**
+     * Unique within the batch, to match the response to the request.
+     */
+    @SerialName("id")
+    val id: String,
+
+    @SerialName("method")
+    val method: String,
+
+    /**
+     * Relative to the API version, e.g. `/me/drive/items/{id}/content`.
+     */
+    @SerialName("url")
+    val url: String,
+
+    @SerialName("headers")
+    val headers: Map<String, String>,
+
+    /**
+     * Base64 encoded.
+     */
+    @SerialName("body")
+    val body: String
+)
+
+@Serializable
+internal data class GraphBatchResponse(
+
+    /**
+     * Not necessarily in the same order as the requests.
+     */
+    @SerialName("responses")
+    val responses: List<GraphBatchSubResponse>
+)
+
+@Serializable
+internal data class GraphBatchSubResponse(
+    @SerialName("id")
+    val id: String,
+
+    @SerialName("status")
+    val status: Int,
+
+    @SerialName("headers")
+    val headers: Map<String, String> = emptyMap(),
+
+    @SerialName("body")
+    val body: JsonElement? = null
+)
 
 @Serializable
 internal data class OneDriveUserInfo(

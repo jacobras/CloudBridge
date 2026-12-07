@@ -5,15 +5,29 @@ import io.ktor.client.plugins.ResponseException
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpStatusCode
 import io.ktor.utils.io.core.toByteArray
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.io.Buffer
 import kotlinx.io.Sink
 import kotlinx.io.Source
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import nl.jacobras.cloudbridge.CloudBridgeException
 import nl.jacobras.cloudbridge.auth.ClientInfo
 import nl.jacobras.cloudbridge.auth.CloudAccessToken
 import nl.jacobras.cloudbridge.auth.OAuthTokenRefresher
 import nl.jacobras.cloudbridge.auth.TokenRefresher
 import nl.jacobras.cloudbridge.auth.TokenResponse
+import nl.jacobras.cloudbridge.batch.BatchBinaryUploadCloudService
+import nl.jacobras.cloudbridge.batch.BatchBinaryUploadEntry
+import nl.jacobras.cloudbridge.batch.BatchTextUploadCloudService
+import nl.jacobras.cloudbridge.batch.BatchTextUploadEntry
+import nl.jacobras.cloudbridge.batch.BatchUploadProgress
+import nl.jacobras.cloudbridge.batch.BatchUploadResult
 import nl.jacobras.cloudbridge.delta.DeletedDeltaChange
 import nl.jacobras.cloudbridge.delta.DeltaCloudService
 import nl.jacobras.cloudbridge.delta.DeltaCursor
@@ -33,6 +47,7 @@ import nl.jacobras.cloudbridge.model.asFolderPath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.LIST_PAGE_SIZE
 import nl.jacobras.cloudbridge.service.oauth.OAuthCloudService
+import nl.jacobras.cloudbridge.util.BatchProgressTracker
 import nl.jacobras.cloudbridge.util.forEachChunk
 import nl.jacobras.cloudbridge.util.mapUnknownErrors
 import nl.jacobras.cloudbridge.util.reportChunkSent
@@ -66,7 +81,7 @@ public class DropboxService internal constructor(
     tokenRefresher = tokenRefresher,
     onTokenRefreshed = onTokenRefreshed,
     clock = clock
-), DeltaCloudService {
+), DeltaCloudService, BatchBinaryUploadCloudService, BatchTextUploadCloudService {
 
     override val baseUrl: String = "https://api.dropboxapi.com/"
     internal val api = ktorfit.createDropboxApi()
@@ -298,6 +313,203 @@ public class DropboxService internal constructor(
         return checkNotNull(response)
     }
 
+    override suspend fun uploadTextFiles(
+        entries: List<BatchTextUploadEntry>,
+        onProgress: ((BatchUploadProgress) -> Unit)?
+    ): List<BatchUploadResult<BatchTextUploadEntry>> {
+        val results = uploadFiles(entries.map { it.toBinaryEntry() }, onProgress)
+        return results.mapIndexed { index, result ->
+            when (result) {
+                is BatchUploadResult.Success -> BatchUploadResult.Success(
+                    entries[index],
+                    result.file
+                )
+                is BatchUploadResult.Failure -> BatchUploadResult.Failure(
+                    entries[index],
+                    result.error
+                )
+            }
+        }
+    }
+
+    override suspend fun uploadFiles(
+        entries: List<BatchBinaryUploadEntry>,
+        onProgress: ((BatchUploadProgress) -> Unit)?
+    ): List<BatchUploadResult<BatchBinaryUploadEntry>> {
+        if (entries.isEmpty()) return emptyList()
+
+        val results = arrayOfNulls<BatchUploadResult<BatchBinaryUploadEntry>>(entries.size)
+        val cursors = arrayOfNulls<UploadSessionCursor>(entries.size)
+        val progress = BatchProgressTracker(entries.map { it.sizeInBytes }, onProgress)
+
+        // Upload the contents. These requests don't lock the namespace, so they run concurrently
+        // (the rate limiter still applies). The semaphore prevents opening all sources at once.
+        val semaphore = Semaphore(BATCH_UPLOAD_PARALLELISM)
+        coroutineScope {
+            entries.forEachIndexed { index, entry ->
+                launch {
+                    semaphore.withPermit {
+                        try {
+                            cursors[index] = uploadToSession(entry) { bytesSent, totalBytes ->
+                                progress.onChunkSent(index, bytesSent, totalBytes)
+                            }
+                        } catch (e: CloudBridgeException) {
+                            results[index] = BatchUploadResult.Failure(entry, e)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Commit the uploaded sessions.
+        val uploaded = entries.indices.filter { cursors[it] != null }
+        for (group in uploaded.chunked(FINISH_BATCH_MAX_ENTRIES)) {
+            val arg = UploadSessionFinishBatchArg(
+                entries = group.map { index ->
+                    UploadSessionFinishArg(
+                        cursor = checkNotNull(cursors[index]),
+                        commit = entries[index].toCommitArg()
+                    )
+                }
+            )
+            try {
+                val response = tryCall(isWrite = true) {
+                    api.uploadSessionFinishBatch(Json.encodeToString(arg))
+                }
+                group.forEachIndexed { position, index ->
+                    val result = response.entries.getOrNull(position).toBatchResult(entries[index])
+                    results[index] = result
+                    if (result is BatchUploadResult.Success) {
+                        progress.onFileUploaded(index)
+                    }
+                }
+            } catch (e: CloudBridgeException) {
+                group.forEach { index ->
+                    results[index] = BatchUploadResult.Failure(entries[index], e)
+                }
+            }
+        }
+
+        return results.map { checkNotNull(it) }
+    }
+
+    /**
+     * Uploads the content of [entry] to a new upload session, which is closed after the last
+     * chunk, so it can be committed with [DropboxApi.uploadSessionFinishBatch].
+     */
+    private suspend fun uploadToSession(
+        entry: BatchBinaryUploadEntry,
+        onChunkSent: suspend (bytesSent: Long, totalBytes: Long?) -> Unit
+    ): UploadSessionCursor {
+        val itemId = entry.itemId
+        var sessionId: String? = null
+        var cursor: UploadSessionCursor? = null
+        forEachChunk(entry.source, uploadChunkSize) { chunk, offset, isLast ->
+            tryCall(itemId) {
+                if (offset == 0L) {
+                    sessionId = api.uploadSessionStart(
+                        arguments = Json.encodeToString(UploadSessionStartArg(close = isLast)),
+                        content = chunk
+                    ).sessionId
+                } else {
+                    val appendArg = UploadSessionAppendArg(
+                        cursor = UploadSessionCursor(
+                            sessionId = checkNotNull(sessionId),
+                            offset = offset
+                        ),
+                        close = isLast
+                    )
+                    api.uploadSessionAppend(
+                        arguments = Json.encodeToString(appendArg),
+                        content = chunk
+                    )
+                }
+            }
+            val bytesSent = offset + chunk.size
+            if (isLast) {
+                cursor = UploadSessionCursor(
+                    sessionId = checkNotNull(sessionId),
+                    offset = bytesSent
+                )
+            }
+            onChunkSent(bytesSent, entry.sizeInBytes ?: bytesSent.takeIf { isLast })
+        }
+        return checkNotNull(cursor)
+    }
+
+    private val BatchBinaryUploadEntry.itemId: String
+        get() = when (this) {
+            is BatchBinaryUploadEntry.Create -> path.toString()
+            is BatchBinaryUploadEntry.Update -> id.value
+        }
+
+    private fun BatchBinaryUploadEntry.toCommitArg(): DropboxUploadArg = when (this) {
+        is BatchBinaryUploadEntry.Create -> DropboxUploadArg(
+            path = path.toString(),
+            mode = Mode.Add
+        )
+        is BatchBinaryUploadEntry.Update -> DropboxUploadArg(path = id.value, mode = Mode.Overwrite)
+    }
+
+    private fun FinishBatchResultEntry?.toBatchResult(
+        entry: BatchBinaryUploadEntry
+    ): BatchUploadResult<BatchBinaryUploadEntry> {
+        return when (this?.tag) {
+            "success" -> {
+                try {
+                    BatchUploadResult.Success(entry, toCloudFile())
+                } catch (e: CloudBridgeException) {
+                    BatchUploadResult.Failure(entry, e)
+                }
+            }
+            "failure" -> {
+                BatchUploadResult.Failure(
+                    entry = entry,
+                    error = failure.toFinishException(entry.itemId)
+                )
+            }
+            else -> {
+                BatchUploadResult.Failure(
+                    entry = entry,
+                    error = CloudBridgeException.Unknown(IllegalStateException("Unexpected batch result: ${this?.tag}"))
+                )
+            }
+        }
+    }
+
+    private fun FinishBatchResultEntry.toCloudFile(): CloudFile = mapUnknownErrors {
+        CloudFile(
+            id = CloudItemId(id ?: error("Missing id")),
+            path = (pathDisplay ?: error("Missing path")).asFilePath(),
+            name = name ?: error("Missing name"),
+            sizeInBytes = size ?: error("Missing size"),
+            modified = Instant.parse(clientModified ?: error("Missing modified time")),
+            revision = rev ?: error("Missing revision")
+        )
+    }
+
+    /**
+     * Maps an UploadSessionFinishError, see
+     * https://www.dropbox.com/developers/documentation/http/documentation#files-upload_session-finish_batch-check
+     */
+    private fun JsonObject?.toFinishException(itemId: String): CloudBridgeException {
+        val tag = this?.tag
+        val pathTag = (this?.get("path") as? JsonObject)?.tag
+        return when {
+            tag == "path" && pathTag == "conflict" -> CloudBridgeException.ConflictException(itemId)
+            tag == "path" && pathTag == "insufficient_space" -> CloudBridgeException.InsufficientSpaceException()
+            tag == "too_many_write_operations" || pathTag == "too_many_write_operations" -> {
+                CloudBridgeException.RateLimitException(retryAfter = null)
+            }
+            else -> CloudBridgeException.Unknown(
+                IllegalStateException("Failed to commit '$itemId': $this")
+            )
+        }
+    }
+
+    private val JsonObject.tag: String?
+        get() = (get(".tag") as? JsonPrimitive)?.contentOrNull
+
     private fun UploadResponse.toCloudFile(): CloudFile {
         return CloudFile(
             id = CloudItemId(id),
@@ -387,4 +599,31 @@ public class DropboxService internal constructor(
     }
 }
 
+private fun BatchTextUploadEntry.toBinaryEntry(): BatchBinaryUploadEntry {
+    val bytes = content.encodeToByteArray()
+    val source = suspend { Buffer().apply { write(bytes) } }
+    return when (this) {
+        is BatchTextUploadEntry.Create -> BatchBinaryUploadEntry.Create(
+            path = path,
+            source = source,
+            sizeInBytes = bytes.size.toLong()
+        )
+        is BatchTextUploadEntry.Update -> BatchBinaryUploadEntry.Update(
+            id = id,
+            source = source,
+            sizeInBytes = bytes.size.toLong()
+        )
+    }
+}
+
 private const val DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
+
+/**
+ * Maximum number of entries Dropbox accepts in one `finish_batch_v2` request.
+ */
+internal const val FINISH_BATCH_MAX_ENTRIES = 1000
+
+/**
+ * Maximum number of batch entries of which the content is uploaded at the same time.
+ */
+private const val BATCH_UPLOAD_PARALLELISM = 5

@@ -1,11 +1,18 @@
 package nl.jacobras.cloudbridge.demo
 
+import kotlinx.io.IOException
 import kotlinx.io.Sink
 import kotlinx.io.Source
 import kotlinx.io.readByteArray
-import nl.jacobras.cloudbridge.CloudService
 import nl.jacobras.cloudbridge.CloudBridgeException
+import nl.jacobras.cloudbridge.CloudService
 import nl.jacobras.cloudbridge.auth.CloudAccessToken
+import nl.jacobras.cloudbridge.batch.BatchBinaryUploadCloudService
+import nl.jacobras.cloudbridge.batch.BatchBinaryUploadEntry
+import nl.jacobras.cloudbridge.batch.BatchTextUploadCloudService
+import nl.jacobras.cloudbridge.batch.BatchTextUploadEntry
+import nl.jacobras.cloudbridge.batch.BatchUploadProgress
+import nl.jacobras.cloudbridge.batch.BatchUploadResult
 import nl.jacobras.cloudbridge.delta.DeletedDeltaChange
 import nl.jacobras.cloudbridge.delta.DeltaChange
 import nl.jacobras.cloudbridge.delta.DeltaCloudService
@@ -28,7 +35,7 @@ import kotlin.time.Instant
 
 class DummyCloudService(
     private val token: CloudAccessToken?
-) : CloudService, DeltaCloudService {
+) : CloudService, DeltaCloudService, BatchBinaryUploadCloudService, BatchTextUploadCloudService {
 
     override fun isAuthenticated(): Boolean = token != null
 
@@ -189,6 +196,78 @@ class DummyCloudService(
         val file = updateFile(id, bytes)
         onProgress?.invoke(bytes.size.toLong(), bytes.size.toLong())
         return file
+    }
+
+    override suspend fun uploadFiles(
+        entries: List<BatchBinaryUploadEntry>,
+        onProgress: ((BatchUploadProgress) -> Unit)?
+    ): List<BatchUploadResult<BatchBinaryUploadEntry>> {
+        val contents = entries.map { entry ->
+            try {
+                Result.success(entry.source().use { it.readByteArray() })
+            } catch (e: IOException) {
+                Result.failure(CloudBridgeException.SourceReadException(e))
+            }
+        }
+        val totalBytes = contents.sumOf { it.getOrNull()?.size?.toLong() ?: 0L }
+        var bytesSent = 0L
+        var filesUploaded = 0
+        return entries.mapIndexed { index, entry ->
+            try {
+                val content = contents[index].getOrThrow()
+                val file = when (entry) {
+                    is BatchBinaryUploadEntry.Create -> createFile(entry.path, content)
+                    is BatchBinaryUploadEntry.Update -> updateFile(entry.id, content)
+                }
+                bytesSent += content.size
+                filesUploaded++
+                onProgress?.invoke(
+                    BatchUploadProgress(
+                        entryIndex = index,
+                        entryBytesSent = content.size.toLong(),
+                        entryTotalBytes = content.size.toLong(),
+                        batchBytesSent = bytesSent,
+                        batchTotalBytes = totalBytes,
+                        filesUploaded = filesUploaded
+                    )
+                )
+                BatchUploadResult.Success(entry, file)
+            } catch (e: CloudBridgeException) {
+                BatchUploadResult.Failure(entry, e)
+            }
+        }
+    }
+
+    override suspend fun uploadTextFiles(
+        entries: List<BatchTextUploadEntry>,
+        onProgress: ((BatchUploadProgress) -> Unit)?
+    ): List<BatchUploadResult<BatchTextUploadEntry>> {
+        val sizes = entries.map { it.content.encodeToByteArray().size.toLong() }
+        var bytesSent = 0L
+        var filesUploaded = 0
+        return entries.mapIndexed { index, entry ->
+            try {
+                val file = when (entry) {
+                    is BatchTextUploadEntry.Create -> createFile(entry.path, entry.content)
+                    is BatchTextUploadEntry.Update -> updateFile(entry.id, entry.content)
+                }
+                bytesSent += sizes[index]
+                filesUploaded++
+                onProgress?.invoke(
+                    BatchUploadProgress(
+                        entryIndex = index,
+                        entryBytesSent = sizes[index],
+                        entryTotalBytes = sizes[index],
+                        batchBytesSent = bytesSent,
+                        batchTotalBytes = sizes.sum(),
+                        filesUploaded = filesUploaded
+                    )
+                )
+                BatchUploadResult.Success(entry, file)
+            } catch (e: CloudBridgeException) {
+                BatchUploadResult.Failure(entry, e)
+            }
+        }
     }
 
     override suspend fun downloadFile(id: CloudItemId): String {

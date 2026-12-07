@@ -10,6 +10,7 @@ import de.jensklingenberg.ktorfit.http.Streaming
 import io.ktor.client.statement.HttpStatement
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import nl.jacobras.cloudbridge.auth.TokenResponse
 
 /**
@@ -93,6 +94,10 @@ internal interface DropboxApi {
         @Header("Dropbox-API-Arg") arguments: String,
         @Body content: ByteArray
     ): UploadResponse
+
+    @POST("2/files/upload_session/finish_batch_v2")
+    @Headers("Content-Type: application/json")
+    suspend fun uploadSessionFinishBatch(@Body arg: String): UploadSessionFinishBatchResult
 
     @POST("2/files/get_metadata")
     @Headers("Content-Type: application/json")
@@ -229,7 +234,14 @@ internal data class UploadSessionCursor(
 @Serializable
 internal data class UploadSessionAppendArg(
     @SerialName("cursor")
-    val cursor: UploadSessionCursor
+    val cursor: UploadSessionCursor,
+
+    /**
+     * Closes the session, required for the last append before
+     * [DropboxApi.uploadSessionFinishBatch].
+     */
+    @SerialName("close")
+    val close: Boolean = false
 )
 
 @Serializable
@@ -239,6 +251,54 @@ internal data class UploadSessionFinishArg(
 
     @SerialName("commit")
     val commit: DropboxUploadArg
+)
+
+@Serializable
+internal data class UploadSessionFinishBatchArg(
+    @SerialName("entries")
+    val entries: List<UploadSessionFinishArg>
+)
+
+@Serializable
+internal data class UploadSessionFinishBatchResult(
+    /**
+     * One entry per [UploadSessionFinishBatchArg.entries], in the same order.
+     */
+    @SerialName("entries")
+    val entries: List<FinishBatchResultEntry>
+)
+
+/**
+ * Either "success" with the fields of the file metadata, or "failure" with [failure].
+ */
+@Serializable
+internal data class FinishBatchResultEntry(
+    @SerialName(".tag")
+    val tag: String,
+
+    @SerialName("id")
+    val id: String? = null,
+
+    @SerialName("name")
+    val name: String? = null,
+
+    @SerialName("path_display")
+    val pathDisplay: String? = null,
+
+    @SerialName("size")
+    val size: Long? = null,
+
+    @SerialName("client_modified")
+    val clientModified: String? = null,
+
+    @SerialName("rev")
+    val rev: String? = null,
+
+    /**
+     * An UploadSessionFinishError, e.g. `{".tag":"path","path":{".tag":"conflict",...}}`.
+     */
+    @SerialName("failure")
+    val failure: JsonObject? = null
 )
 
 @Serializable
