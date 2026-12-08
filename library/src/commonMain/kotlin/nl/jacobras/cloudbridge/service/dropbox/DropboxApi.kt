@@ -107,6 +107,14 @@ internal interface DropboxApi {
     @Headers("Content-Type: application/json")
     suspend fun move(@Body arg: String): MoveResponse
 
+    @POST("2/files/move_batch_v2")
+    @Headers("Content-Type: application/json")
+    suspend fun moveBatch(@Body arg: String): MoveBatchJobStatus
+
+    @POST("2/files/move_batch/check_v2")
+    @Headers("Content-Type: application/json")
+    suspend fun moveBatchCheck(@Body arg: String): MoveBatchJobStatus
+
     @POST("2/files/delete_v2")
     @Headers("Content-Type: application/json")
     suspend fun deleteByPath(@Body body: DeleteRequest)
@@ -383,6 +391,57 @@ internal data class MoveArg(
 internal data class MoveResponse(
     @SerialName("metadata")
     val metadata: FileEntry
+)
+
+@Serializable
+internal data class MoveBatchArg(
+    @SerialName("entries")
+    val entries: List<MoveArg>
+)
+
+@Serializable
+internal data class MoveBatchCheckArg(
+    @SerialName("async_job_id")
+    val asyncJobId: String
+)
+
+/**
+ * Response of both [DropboxApi.moveBatch] (`RelocationBatchV2Launch`) and
+ * [DropboxApi.moveBatchCheck] (`RelocationBatchV2JobStatus`): "async_job_id" with
+ * [asyncJobId], "in_progress", or "complete" with [entries].
+ */
+@Serializable
+internal data class MoveBatchJobStatus(
+    @SerialName(".tag")
+    val tag: String,
+
+    @SerialName("async_job_id")
+    val asyncJobId: String? = null,
+
+    /**
+     * One entry per [MoveBatchArg.entries], in the same order.
+     */
+    @SerialName("entries")
+    val entries: List<RelocationBatchResultEntry>? = null
+)
+
+/**
+ * Either "success" with [success], or "failure" with [failure].
+ */
+@Serializable
+internal data class RelocationBatchResultEntry(
+    @SerialName(".tag")
+    val tag: String,
+
+    @SerialName("success")
+    val success: FileEntry? = null,
+
+    /**
+     * A RelocationBatchErrorEntry, e.g.
+     * `{".tag":"relocation_error","relocation_error":{".tag":"to","to":{".tag":"conflict",...}}}`.
+     */
+    @SerialName("failure")
+    val failure: JsonObject? = null
 )
 
 @Serializable

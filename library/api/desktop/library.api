@@ -142,6 +142,58 @@ public final class nl/jacobras/cloudbridge/batch/BatchBinaryUploadEntry$Update :
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class nl/jacobras/cloudbridge/batch/BatchMoveCloudService {
+	public abstract fun moveItems (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class nl/jacobras/cloudbridge/batch/BatchMoveEntry {
+	public abstract fun getId-BApJcr0 ()Ljava/lang/String;
+}
+
+public final class nl/jacobras/cloudbridge/batch/BatchMoveEntry$File : nl/jacobras/cloudbridge/batch/BatchMoveEntry {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getId-BApJcr0 ()Ljava/lang/String;
+	public final fun getNewPath-9IMs6Nk ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class nl/jacobras/cloudbridge/batch/BatchMoveEntry$Folder : nl/jacobras/cloudbridge/batch/BatchMoveEntry {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getId-BApJcr0 ()Ljava/lang/String;
+	public final fun getNewPath-vklnrsc ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class nl/jacobras/cloudbridge/batch/BatchMoveResult {
+	public abstract fun getEntry ()Lnl/jacobras/cloudbridge/batch/BatchMoveEntry;
+}
+
+public final class nl/jacobras/cloudbridge/batch/BatchMoveResult$Failure : nl/jacobras/cloudbridge/batch/BatchMoveResult {
+	public fun <init> (Lnl/jacobras/cloudbridge/batch/BatchMoveEntry;Lnl/jacobras/cloudbridge/CloudBridgeException;)V
+	public final fun component1 ()Lnl/jacobras/cloudbridge/batch/BatchMoveEntry;
+	public final fun component2 ()Lnl/jacobras/cloudbridge/CloudBridgeException;
+	public final fun copy (Lnl/jacobras/cloudbridge/batch/BatchMoveEntry;Lnl/jacobras/cloudbridge/CloudBridgeException;)Lnl/jacobras/cloudbridge/batch/BatchMoveResult$Failure;
+	public static synthetic fun copy$default (Lnl/jacobras/cloudbridge/batch/BatchMoveResult$Failure;Lnl/jacobras/cloudbridge/batch/BatchMoveEntry;Lnl/jacobras/cloudbridge/CloudBridgeException;ILjava/lang/Object;)Lnl/jacobras/cloudbridge/batch/BatchMoveResult$Failure;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getEntry ()Lnl/jacobras/cloudbridge/batch/BatchMoveEntry;
+	public final fun getError ()Lnl/jacobras/cloudbridge/CloudBridgeException;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class nl/jacobras/cloudbridge/batch/BatchMoveResult$Success : nl/jacobras/cloudbridge/batch/BatchMoveResult {
+	public fun <init> (Lnl/jacobras/cloudbridge/batch/BatchMoveEntry;Lnl/jacobras/cloudbridge/model/CloudItem;)V
+	public final fun component1 ()Lnl/jacobras/cloudbridge/batch/BatchMoveEntry;
+	public final fun component2 ()Lnl/jacobras/cloudbridge/model/CloudItem;
+	public final fun copy (Lnl/jacobras/cloudbridge/batch/BatchMoveEntry;Lnl/jacobras/cloudbridge/model/CloudItem;)Lnl/jacobras/cloudbridge/batch/BatchMoveResult$Success;
+	public static synthetic fun copy$default (Lnl/jacobras/cloudbridge/batch/BatchMoveResult$Success;Lnl/jacobras/cloudbridge/batch/BatchMoveEntry;Lnl/jacobras/cloudbridge/model/CloudItem;ILjava/lang/Object;)Lnl/jacobras/cloudbridge/batch/BatchMoveResult$Success;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getEntry ()Lnl/jacobras/cloudbridge/batch/BatchMoveEntry;
+	public final fun getItem ()Lnl/jacobras/cloudbridge/model/CloudItem;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class nl/jacobras/cloudbridge/batch/BatchTextUploadCloudService {
 	public abstract fun uploadTextFiles (Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun uploadTextFiles$default (Lnl/jacobras/cloudbridge/batch/BatchTextUploadCloudService;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
@@ -490,7 +542,7 @@ public final class nl/jacobras/cloudbridge/service/dropbox/AuthenticateKt {
 	public static final fun authenticate (Lnl/jacobras/cloudbridge/service/dropbox/DropboxService;Lnl/jacobras/cloudbridge/persistence/LocalAuthenticationServer;Lkotlin/jvm/functions/Function1;)Ljava/lang/String;
 }
 
-public final class nl/jacobras/cloudbridge/service/dropbox/DropboxService : nl/jacobras/cloudbridge/service/oauth/OAuthCloudService, nl/jacobras/cloudbridge/batch/BatchBinaryUploadCloudService, nl/jacobras/cloudbridge/batch/BatchTextUploadCloudService, nl/jacobras/cloudbridge/delta/DeltaCloudService {
+public final class nl/jacobras/cloudbridge/service/dropbox/DropboxService : nl/jacobras/cloudbridge/service/oauth/OAuthCloudService, nl/jacobras/cloudbridge/batch/BatchBinaryUploadCloudService, nl/jacobras/cloudbridge/batch/BatchMoveCloudService, nl/jacobras/cloudbridge/batch/BatchTextUploadCloudService, nl/jacobras/cloudbridge/delta/DeltaCloudService {
 	public fun createFile-a2ZTdo4 (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun createFile-anaZp0g (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Ljava/lang/Long;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun createFolder-Il--ezk (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -504,6 +556,7 @@ public final class nl/jacobras/cloudbridge/service/dropbox/DropboxService : nl/j
 	public fun listFiles-H3NRGWo (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun moveFile-Gd_1SKM (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun moveFolder-uvjY-GY (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun moveItems (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun updateFile-iTb6-uM (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun updateFile-u9obNfY (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Ljava/lang/Long;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun uploadFiles (Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -547,7 +600,7 @@ public final class nl/jacobras/cloudbridge/service/onedrive/AuthenticateKt {
 	public static final fun authenticate (Lnl/jacobras/cloudbridge/service/onedrive/OneDriveService;Lnl/jacobras/cloudbridge/persistence/LocalAuthenticationServer;Lkotlin/jvm/functions/Function1;)Ljava/lang/String;
 }
 
-public final class nl/jacobras/cloudbridge/service/onedrive/OneDriveService : nl/jacobras/cloudbridge/service/oauth/OAuthCloudService, nl/jacobras/cloudbridge/batch/BatchTextUploadCloudService, nl/jacobras/cloudbridge/delta/DeltaCloudService {
+public final class nl/jacobras/cloudbridge/service/onedrive/OneDriveService : nl/jacobras/cloudbridge/service/oauth/OAuthCloudService, nl/jacobras/cloudbridge/batch/BatchMoveCloudService, nl/jacobras/cloudbridge/batch/BatchTextUploadCloudService, nl/jacobras/cloudbridge/delta/DeltaCloudService {
 	public fun createFile-a2ZTdo4 (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun createFile-anaZp0g (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Ljava/lang/Long;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun createFolder-Il--ezk (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -561,6 +614,7 @@ public final class nl/jacobras/cloudbridge/service/onedrive/OneDriveService : nl
 	public fun listFiles-H3NRGWo (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun moveFile-Gd_1SKM (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun moveFolder-uvjY-GY (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun moveItems (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun updateFile-iTb6-uM (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun updateFile-u9obNfY (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Ljava/lang/Long;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun uploadTextFiles (Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

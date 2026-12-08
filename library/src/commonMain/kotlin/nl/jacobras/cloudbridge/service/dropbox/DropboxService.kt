@@ -6,6 +6,7 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpStatusCode
 import io.ktor.utils.io.core.toByteArray
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -24,6 +25,9 @@ import nl.jacobras.cloudbridge.auth.TokenRefresher
 import nl.jacobras.cloudbridge.auth.TokenResponse
 import nl.jacobras.cloudbridge.batch.BatchBinaryUploadCloudService
 import nl.jacobras.cloudbridge.batch.BatchBinaryUploadEntry
+import nl.jacobras.cloudbridge.batch.BatchMoveCloudService
+import nl.jacobras.cloudbridge.batch.BatchMoveEntry
+import nl.jacobras.cloudbridge.batch.BatchMoveResult
 import nl.jacobras.cloudbridge.batch.BatchTextUploadCloudService
 import nl.jacobras.cloudbridge.batch.BatchTextUploadEntry
 import nl.jacobras.cloudbridge.batch.BatchUploadProgress
@@ -54,6 +58,7 @@ import nl.jacobras.cloudbridge.util.reportChunkSent
 import nl.jacobras.cloudbridge.util.retryAfter
 import nl.jacobras.cloudbridge.util.transferTo
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
 /**
@@ -81,12 +86,16 @@ public class DropboxService internal constructor(
     tokenRefresher = tokenRefresher,
     onTokenRefreshed = onTokenRefreshed,
     clock = clock
-), DeltaCloudService, BatchBinaryUploadCloudService, BatchTextUploadCloudService {
+), DeltaCloudService,
+    BatchBinaryUploadCloudService,
+    BatchTextUploadCloudService,
+    BatchMoveCloudService {
 
     override val baseUrl: String = "https://api.dropboxapi.com/"
     internal val api = ktorfit.createDropboxApi()
     private val apiWithoutAuth = ktorfitWithoutAuth.createDropboxApi()
     internal var uploadChunkSize = DEFAULT_CHUNK_SIZE
+    internal var moveBatchPollInterval = DEFAULT_MOVE_BATCH_POLL_INTERVAL
 
     override val errorMapper: ResponseException.(String) -> CloudBridgeException = { itemId ->
         when (response.status) {
@@ -179,6 +188,52 @@ public class DropboxService internal constructor(
             response.metadata.toCloudItem()
         }
     }
+
+    override suspend fun moveItems(entries: List<BatchMoveEntry>): List<BatchMoveResult> {
+        val results = ArrayList<BatchMoveResult>(entries.size)
+        for (group in entries.chunked(MOVE_BATCH_MAX_ENTRIES)) {
+            val resultEntries = try {
+                moveBatch(group)
+            } catch (e: CloudBridgeException) {
+                group.forEach { results += BatchMoveResult.Failure(it, e) }
+                continue
+            }
+            group.forEachIndexed { position, entry ->
+                results += resultEntries.getOrNull(position).toMoveResult(entry)
+            }
+        }
+        return results
+    }
+
+    /**
+     * Launches a move batch and waits for it to complete.
+     *
+     * @return The result entries, in the same order as [group].
+     */
+    private suspend fun moveBatch(group: List<BatchMoveEntry>): List<RelocationBatchResultEntry> {
+        val arg = MoveBatchArg(
+            entries = group.map { MoveArg(fromPath = it.id.value, toPath = it.newPathString) }
+        )
+        val launch = tryCall(isWrite = true) { api.moveBatch(Json.encodeToString(arg)) }
+        if (launch.tag == "complete") return launch.entries.orEmpty()
+        val jobId = launch.asyncJobId?.takeIf { launch.tag == "async_job_id" }
+            ?: throw unexpectedMoveBatchStatus(launch.tag)
+
+        val checkArg = Json.encodeToString(MoveBatchCheckArg(jobId))
+        while (true) {
+            delay(moveBatchPollInterval)
+            val status = tryCall { api.moveBatchCheck(checkArg) }
+            when (status.tag) {
+                "complete" -> return status.entries.orEmpty()
+                "in_progress" -> continue
+                else -> throw unexpectedMoveBatchStatus(status.tag)
+            }
+        }
+    }
+
+    private fun unexpectedMoveBatchStatus(tag: String) = CloudBridgeException.Unknown(
+        IllegalStateException("Unexpected move batch status: $tag")
+    )
 
     override suspend fun createFolder(path: FolderPath): CloudFolder {
         return tryCall(path.toString(), isWrite = true) {
@@ -507,9 +562,6 @@ public class DropboxService internal constructor(
         }
     }
 
-    private val JsonObject.tag: String?
-        get() = (get(".tag") as? JsonPrimitive)?.contentOrNull
-
     private fun UploadResponse.toCloudFile(): CloudFile {
         return CloudFile(
             id = CloudItemId(id),
@@ -616,6 +668,64 @@ private fun BatchTextUploadEntry.toBinaryEntry(): BatchBinaryUploadEntry {
     }
 }
 
+private val BatchMoveEntry.newPathString: String
+    get() = when (this) {
+        is BatchMoveEntry.File -> newPath.toString()
+        is BatchMoveEntry.Folder -> newPath.toString()
+    }
+
+private fun RelocationBatchResultEntry?.toMoveResult(entry: BatchMoveEntry): BatchMoveResult {
+    return when (this?.tag) {
+        "success" -> try {
+            val item = mapUnknownErrors {
+                checkNotNull(success) { "Missing metadata for moved item" }.toCloudItem()
+            }
+            BatchMoveResult.Success(entry, item)
+        } catch (e: CloudBridgeException) {
+            BatchMoveResult.Failure(entry, e)
+        }
+        "failure" -> BatchMoveResult.Failure(
+            entry,
+            failure.toRelocationException(entry.id.value)
+        )
+        else -> BatchMoveResult.Failure(
+            entry = entry,
+            error = CloudBridgeException.Unknown(IllegalStateException("Unexpected move batch result: ${this?.tag}"))
+        )
+    }
+}
+
+/**
+ * Maps a RelocationBatchErrorEntry, see
+ * https://www.dropbox.com/developers/documentation/http/documentation#files-move_batch-check
+ */
+private fun JsonObject?.toRelocationException(itemId: String): CloudBridgeException {
+    val tag = this?.tag
+    val relocationError = this?.get("relocation_error") as? JsonObject
+    val relocationTag = relocationError?.tag
+    val detailTag = (relocationTag?.let { relocationError[it] } as? JsonObject)?.tag
+    return when {
+        relocationTag == "to" && detailTag == "conflict" -> CloudBridgeException.ConflictException(
+            itemId
+        )
+        relocationTag == "from_lookup" && detailTag == "not_found" -> {
+            CloudBridgeException.NotFoundException(itemId)
+        }
+        relocationTag == "to" && detailTag == "insufficient_space" -> {
+            CloudBridgeException.InsufficientSpaceException()
+        }
+        tag == "too_many_write_operations" || relocationTag == "too_many_write_operations" -> {
+            CloudBridgeException.RateLimitException(retryAfter = null)
+        }
+        else -> CloudBridgeException.Unknown(
+            IllegalStateException("Failed to move '$itemId': $this")
+        )
+    }
+}
+
+private val JsonObject.tag: String?
+    get() = (get(".tag") as? JsonPrimitive)?.contentOrNull
+
 private const val DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
 
 /**
@@ -627,3 +737,13 @@ internal const val FINISH_BATCH_MAX_ENTRIES = 1000
  * Maximum number of batch entries of which the content is uploaded at the same time.
  */
 private const val BATCH_UPLOAD_PARALLELISM = 5
+
+/**
+ * Maximum number of entries Dropbox accepts in one `move_batch_v2` request.
+ */
+internal const val MOVE_BATCH_MAX_ENTRIES = 1000
+
+/**
+ * How long to wait between checks of an asynchronous `move_batch_v2` job.
+ */
+private val DEFAULT_MOVE_BATCH_POLL_INTERVAL = 500.milliseconds

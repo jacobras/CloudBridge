@@ -15,6 +15,10 @@ abstract interface nl.jacobras.cloudbridge.batch/BatchBinaryUploadCloudService {
     abstract suspend fun uploadFiles(kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchBinaryUploadEntry>, kotlin/Function1<nl.jacobras.cloudbridge.batch/BatchUploadProgress, kotlin/Unit>? = ...): kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchUploadResult<nl.jacobras.cloudbridge.batch/BatchBinaryUploadEntry>> // nl.jacobras.cloudbridge.batch/BatchBinaryUploadCloudService.uploadFiles|uploadFiles(kotlin.collections.List<nl.jacobras.cloudbridge.batch.BatchBinaryUploadEntry>;kotlin.Function1<nl.jacobras.cloudbridge.batch.BatchUploadProgress,kotlin.Unit>?){}[0]
 }
 
+abstract interface nl.jacobras.cloudbridge.batch/BatchMoveCloudService { // nl.jacobras.cloudbridge.batch/BatchMoveCloudService|null[0]
+    abstract suspend fun moveItems(kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchMoveEntry>): kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchMoveResult> // nl.jacobras.cloudbridge.batch/BatchMoveCloudService.moveItems|moveItems(kotlin.collections.List<nl.jacobras.cloudbridge.batch.BatchMoveEntry>){}[0]
+}
+
 abstract interface nl.jacobras.cloudbridge.batch/BatchTextUploadCloudService { // nl.jacobras.cloudbridge.batch/BatchTextUploadCloudService|null[0]
     abstract suspend fun uploadTextFiles(kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchTextUploadEntry>, kotlin/Function1<nl.jacobras.cloudbridge.batch/BatchUploadProgress, kotlin/Unit>? = ...): kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchUploadResult<nl.jacobras.cloudbridge.batch/BatchTextUploadEntry>> // nl.jacobras.cloudbridge.batch/BatchTextUploadCloudService.uploadTextFiles|uploadTextFiles(kotlin.collections.List<nl.jacobras.cloudbridge.batch.BatchTextUploadEntry>;kotlin.Function1<nl.jacobras.cloudbridge.batch.BatchUploadProgress,kotlin.Unit>?){}[0]
 }
@@ -113,6 +117,70 @@ sealed interface nl.jacobras.cloudbridge.batch/BatchBinaryUploadEntry { // nl.ja
             final fun <get-source>(): kotlin.coroutines/SuspendFunction0<kotlinx.io/Source> // nl.jacobras.cloudbridge.batch/BatchBinaryUploadEntry.Update.source.<get-source>|<get-source>(){}[0]
 
         final fun toString(): kotlin/String // nl.jacobras.cloudbridge.batch/BatchBinaryUploadEntry.Update.toString|toString(){}[0]
+    }
+}
+
+sealed interface nl.jacobras.cloudbridge.batch/BatchMoveEntry { // nl.jacobras.cloudbridge.batch/BatchMoveEntry|null[0]
+    abstract val id // nl.jacobras.cloudbridge.batch/BatchMoveEntry.id|{}id[0]
+        abstract fun <get-id>(): nl.jacobras.cloudbridge.model/CloudItemId // nl.jacobras.cloudbridge.batch/BatchMoveEntry.id.<get-id>|<get-id>(){}[0]
+
+    final class File : nl.jacobras.cloudbridge.batch/BatchMoveEntry { // nl.jacobras.cloudbridge.batch/BatchMoveEntry.File|null[0]
+        constructor <init>(nl.jacobras.cloudbridge.model/CloudItemId, nl.jacobras.cloudbridge.model/FilePath) // nl.jacobras.cloudbridge.batch/BatchMoveEntry.File.<init>|<init>(nl.jacobras.cloudbridge.model.CloudItemId;nl.jacobras.cloudbridge.model.FilePath){}[0]
+
+        final val id // nl.jacobras.cloudbridge.batch/BatchMoveEntry.File.id|{}id[0]
+            final fun <get-id>(): nl.jacobras.cloudbridge.model/CloudItemId // nl.jacobras.cloudbridge.batch/BatchMoveEntry.File.id.<get-id>|<get-id>(){}[0]
+        final val newPath // nl.jacobras.cloudbridge.batch/BatchMoveEntry.File.newPath|{}newPath[0]
+            final fun <get-newPath>(): nl.jacobras.cloudbridge.model/FilePath // nl.jacobras.cloudbridge.batch/BatchMoveEntry.File.newPath.<get-newPath>|<get-newPath>(){}[0]
+
+        final fun toString(): kotlin/String // nl.jacobras.cloudbridge.batch/BatchMoveEntry.File.toString|toString(){}[0]
+    }
+
+    final class Folder : nl.jacobras.cloudbridge.batch/BatchMoveEntry { // nl.jacobras.cloudbridge.batch/BatchMoveEntry.Folder|null[0]
+        constructor <init>(nl.jacobras.cloudbridge.model/CloudItemId, nl.jacobras.cloudbridge.model/FolderPath) // nl.jacobras.cloudbridge.batch/BatchMoveEntry.Folder.<init>|<init>(nl.jacobras.cloudbridge.model.CloudItemId;nl.jacobras.cloudbridge.model.FolderPath){}[0]
+
+        final val id // nl.jacobras.cloudbridge.batch/BatchMoveEntry.Folder.id|{}id[0]
+            final fun <get-id>(): nl.jacobras.cloudbridge.model/CloudItemId // nl.jacobras.cloudbridge.batch/BatchMoveEntry.Folder.id.<get-id>|<get-id>(){}[0]
+        final val newPath // nl.jacobras.cloudbridge.batch/BatchMoveEntry.Folder.newPath|{}newPath[0]
+            final fun <get-newPath>(): nl.jacobras.cloudbridge.model/FolderPath // nl.jacobras.cloudbridge.batch/BatchMoveEntry.Folder.newPath.<get-newPath>|<get-newPath>(){}[0]
+
+        final fun toString(): kotlin/String // nl.jacobras.cloudbridge.batch/BatchMoveEntry.Folder.toString|toString(){}[0]
+    }
+}
+
+sealed interface nl.jacobras.cloudbridge.batch/BatchMoveResult { // nl.jacobras.cloudbridge.batch/BatchMoveResult|null[0]
+    abstract val entry // nl.jacobras.cloudbridge.batch/BatchMoveResult.entry|{}entry[0]
+        abstract fun <get-entry>(): nl.jacobras.cloudbridge.batch/BatchMoveEntry // nl.jacobras.cloudbridge.batch/BatchMoveResult.entry.<get-entry>|<get-entry>(){}[0]
+
+    final class Failure : nl.jacobras.cloudbridge.batch/BatchMoveResult { // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure|null[0]
+        constructor <init>(nl.jacobras.cloudbridge.batch/BatchMoveEntry, nl.jacobras.cloudbridge/CloudBridgeException) // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure.<init>|<init>(nl.jacobras.cloudbridge.batch.BatchMoveEntry;nl.jacobras.cloudbridge.CloudBridgeException){}[0]
+
+        final val entry // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure.entry|{}entry[0]
+            final fun <get-entry>(): nl.jacobras.cloudbridge.batch/BatchMoveEntry // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure.entry.<get-entry>|<get-entry>(){}[0]
+        final val error // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure.error|{}error[0]
+            final fun <get-error>(): nl.jacobras.cloudbridge/CloudBridgeException // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure.error.<get-error>|<get-error>(){}[0]
+
+        final fun component1(): nl.jacobras.cloudbridge.batch/BatchMoveEntry // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure.component1|component1(){}[0]
+        final fun component2(): nl.jacobras.cloudbridge/CloudBridgeException // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure.component2|component2(){}[0]
+        final fun copy(nl.jacobras.cloudbridge.batch/BatchMoveEntry = ..., nl.jacobras.cloudbridge/CloudBridgeException = ...): nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure.copy|copy(nl.jacobras.cloudbridge.batch.BatchMoveEntry;nl.jacobras.cloudbridge.CloudBridgeException){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // nl.jacobras.cloudbridge.batch/BatchMoveResult.Failure.toString|toString(){}[0]
+    }
+
+    final class Success : nl.jacobras.cloudbridge.batch/BatchMoveResult { // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success|null[0]
+        constructor <init>(nl.jacobras.cloudbridge.batch/BatchMoveEntry, nl.jacobras.cloudbridge.model/CloudItem) // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success.<init>|<init>(nl.jacobras.cloudbridge.batch.BatchMoveEntry;nl.jacobras.cloudbridge.model.CloudItem){}[0]
+
+        final val entry // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success.entry|{}entry[0]
+            final fun <get-entry>(): nl.jacobras.cloudbridge.batch/BatchMoveEntry // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success.entry.<get-entry>|<get-entry>(){}[0]
+        final val item // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success.item|{}item[0]
+            final fun <get-item>(): nl.jacobras.cloudbridge.model/CloudItem // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success.item.<get-item>|<get-item>(){}[0]
+
+        final fun component1(): nl.jacobras.cloudbridge.batch/BatchMoveEntry // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success.component1|component1(){}[0]
+        final fun component2(): nl.jacobras.cloudbridge.model/CloudItem // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success.component2|component2(){}[0]
+        final fun copy(nl.jacobras.cloudbridge.batch/BatchMoveEntry = ..., nl.jacobras.cloudbridge.model/CloudItem = ...): nl.jacobras.cloudbridge.batch/BatchMoveResult.Success // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success.copy|copy(nl.jacobras.cloudbridge.batch.BatchMoveEntry;nl.jacobras.cloudbridge.model.CloudItem){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // nl.jacobras.cloudbridge.batch/BatchMoveResult.Success.toString|toString(){}[0]
     }
 }
 
@@ -378,7 +446,7 @@ final class nl.jacobras.cloudbridge.model/UserInfo { // nl.jacobras.cloudbridge.
     final fun toString(): kotlin/String // nl.jacobras.cloudbridge.model/UserInfo.toString|toString(){}[0]
 }
 
-final class nl.jacobras.cloudbridge.service.dropbox/DropboxService : nl.jacobras.cloudbridge.batch/BatchBinaryUploadCloudService, nl.jacobras.cloudbridge.batch/BatchTextUploadCloudService, nl.jacobras.cloudbridge.delta/DeltaCloudService, nl.jacobras.cloudbridge.service.oauth/OAuthCloudService { // nl.jacobras.cloudbridge.service.dropbox/DropboxService|null[0]
+final class nl.jacobras.cloudbridge.service.dropbox/DropboxService : nl.jacobras.cloudbridge.batch/BatchBinaryUploadCloudService, nl.jacobras.cloudbridge.batch/BatchMoveCloudService, nl.jacobras.cloudbridge.batch/BatchTextUploadCloudService, nl.jacobras.cloudbridge.delta/DeltaCloudService, nl.jacobras.cloudbridge.service.oauth/OAuthCloudService { // nl.jacobras.cloudbridge.service.dropbox/DropboxService|null[0]
     final suspend fun createFile(nl.jacobras.cloudbridge.model/FilePath, kotlin.coroutines/SuspendFunction0<kotlinx.io/Source>, kotlin/Long?, kotlin/String, kotlin/Function2<kotlin/Long, kotlin/Long?, kotlin/Unit>?): nl.jacobras.cloudbridge.model/CloudFile // nl.jacobras.cloudbridge.service.dropbox/DropboxService.createFile|createFile(nl.jacobras.cloudbridge.model.FilePath;kotlin.coroutines.SuspendFunction0<kotlinx.io.Source>;kotlin.Long?;kotlin.String;kotlin.Function2<kotlin.Long,kotlin.Long?,kotlin.Unit>?){}[0]
     final suspend fun createFile(nl.jacobras.cloudbridge.model/FilePath, kotlin/String): nl.jacobras.cloudbridge.model/CloudFile // nl.jacobras.cloudbridge.service.dropbox/DropboxService.createFile|createFile(nl.jacobras.cloudbridge.model.FilePath;kotlin.String){}[0]
     final suspend fun createFolder(nl.jacobras.cloudbridge.model/FolderPath): nl.jacobras.cloudbridge.model/CloudFolder // nl.jacobras.cloudbridge.service.dropbox/DropboxService.createFolder|createFolder(nl.jacobras.cloudbridge.model.FolderPath){}[0]
@@ -392,6 +460,7 @@ final class nl.jacobras.cloudbridge.service.dropbox/DropboxService : nl.jacobras
     final suspend fun listFiles(nl.jacobras.cloudbridge.model/FolderPath, nl.jacobras.cloudbridge.model/ListCursor?): nl.jacobras.cloudbridge.model/ListResult // nl.jacobras.cloudbridge.service.dropbox/DropboxService.listFiles|listFiles(nl.jacobras.cloudbridge.model.FolderPath;nl.jacobras.cloudbridge.model.ListCursor?){}[0]
     final suspend fun moveFile(nl.jacobras.cloudbridge.model/CloudItemId, nl.jacobras.cloudbridge.model/FilePath): nl.jacobras.cloudbridge.model/CloudFile // nl.jacobras.cloudbridge.service.dropbox/DropboxService.moveFile|moveFile(nl.jacobras.cloudbridge.model.CloudItemId;nl.jacobras.cloudbridge.model.FilePath){}[0]
     final suspend fun moveFolder(nl.jacobras.cloudbridge.model/CloudItemId, nl.jacobras.cloudbridge.model/FolderPath): nl.jacobras.cloudbridge.model/CloudFolder // nl.jacobras.cloudbridge.service.dropbox/DropboxService.moveFolder|moveFolder(nl.jacobras.cloudbridge.model.CloudItemId;nl.jacobras.cloudbridge.model.FolderPath){}[0]
+    final suspend fun moveItems(kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchMoveEntry>): kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchMoveResult> // nl.jacobras.cloudbridge.service.dropbox/DropboxService.moveItems|moveItems(kotlin.collections.List<nl.jacobras.cloudbridge.batch.BatchMoveEntry>){}[0]
     final suspend fun updateFile(nl.jacobras.cloudbridge.model/CloudItemId, kotlin.coroutines/SuspendFunction0<kotlinx.io/Source>, kotlin/Long?, kotlin/String, kotlin/Function2<kotlin/Long, kotlin/Long?, kotlin/Unit>?): nl.jacobras.cloudbridge.model/CloudFile // nl.jacobras.cloudbridge.service.dropbox/DropboxService.updateFile|updateFile(nl.jacobras.cloudbridge.model.CloudItemId;kotlin.coroutines.SuspendFunction0<kotlinx.io.Source>;kotlin.Long?;kotlin.String;kotlin.Function2<kotlin.Long,kotlin.Long?,kotlin.Unit>?){}[0]
     final suspend fun updateFile(nl.jacobras.cloudbridge.model/CloudItemId, kotlin/String): nl.jacobras.cloudbridge.model/CloudFile // nl.jacobras.cloudbridge.service.dropbox/DropboxService.updateFile|updateFile(nl.jacobras.cloudbridge.model.CloudItemId;kotlin.String){}[0]
     final suspend fun uploadFiles(kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchBinaryUploadEntry>, kotlin/Function1<nl.jacobras.cloudbridge.batch/BatchUploadProgress, kotlin/Unit>?): kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchUploadResult<nl.jacobras.cloudbridge.batch/BatchBinaryUploadEntry>> // nl.jacobras.cloudbridge.service.dropbox/DropboxService.uploadFiles|uploadFiles(kotlin.collections.List<nl.jacobras.cloudbridge.batch.BatchBinaryUploadEntry>;kotlin.Function1<nl.jacobras.cloudbridge.batch.BatchUploadProgress,kotlin.Unit>?){}[0]
@@ -417,7 +486,7 @@ final class nl.jacobras.cloudbridge.service.googledrive/GoogleDriveService : nl.
     final suspend fun updateFile(nl.jacobras.cloudbridge.model/CloudItemId, kotlin/String): nl.jacobras.cloudbridge.model/CloudFile // nl.jacobras.cloudbridge.service.googledrive/GoogleDriveService.updateFile|updateFile(nl.jacobras.cloudbridge.model.CloudItemId;kotlin.String){}[0]
 }
 
-final class nl.jacobras.cloudbridge.service.onedrive/OneDriveService : nl.jacobras.cloudbridge.batch/BatchTextUploadCloudService, nl.jacobras.cloudbridge.delta/DeltaCloudService, nl.jacobras.cloudbridge.service.oauth/OAuthCloudService { // nl.jacobras.cloudbridge.service.onedrive/OneDriveService|null[0]
+final class nl.jacobras.cloudbridge.service.onedrive/OneDriveService : nl.jacobras.cloudbridge.batch/BatchMoveCloudService, nl.jacobras.cloudbridge.batch/BatchTextUploadCloudService, nl.jacobras.cloudbridge.delta/DeltaCloudService, nl.jacobras.cloudbridge.service.oauth/OAuthCloudService { // nl.jacobras.cloudbridge.service.onedrive/OneDriveService|null[0]
     final suspend fun createFile(nl.jacobras.cloudbridge.model/FilePath, kotlin.coroutines/SuspendFunction0<kotlinx.io/Source>, kotlin/Long?, kotlin/String, kotlin/Function2<kotlin/Long, kotlin/Long?, kotlin/Unit>?): nl.jacobras.cloudbridge.model/CloudFile // nl.jacobras.cloudbridge.service.onedrive/OneDriveService.createFile|createFile(nl.jacobras.cloudbridge.model.FilePath;kotlin.coroutines.SuspendFunction0<kotlinx.io.Source>;kotlin.Long?;kotlin.String;kotlin.Function2<kotlin.Long,kotlin.Long?,kotlin.Unit>?){}[0]
     final suspend fun createFile(nl.jacobras.cloudbridge.model/FilePath, kotlin/String): nl.jacobras.cloudbridge.model/CloudFile // nl.jacobras.cloudbridge.service.onedrive/OneDriveService.createFile|createFile(nl.jacobras.cloudbridge.model.FilePath;kotlin.String){}[0]
     final suspend fun createFolder(nl.jacobras.cloudbridge.model/FolderPath): nl.jacobras.cloudbridge.model/CloudFolder // nl.jacobras.cloudbridge.service.onedrive/OneDriveService.createFolder|createFolder(nl.jacobras.cloudbridge.model.FolderPath){}[0]
@@ -431,6 +500,7 @@ final class nl.jacobras.cloudbridge.service.onedrive/OneDriveService : nl.jacobr
     final suspend fun listFiles(nl.jacobras.cloudbridge.model/FolderPath, nl.jacobras.cloudbridge.model/ListCursor?): nl.jacobras.cloudbridge.model/ListResult // nl.jacobras.cloudbridge.service.onedrive/OneDriveService.listFiles|listFiles(nl.jacobras.cloudbridge.model.FolderPath;nl.jacobras.cloudbridge.model.ListCursor?){}[0]
     final suspend fun moveFile(nl.jacobras.cloudbridge.model/CloudItemId, nl.jacobras.cloudbridge.model/FilePath): nl.jacobras.cloudbridge.model/CloudFile // nl.jacobras.cloudbridge.service.onedrive/OneDriveService.moveFile|moveFile(nl.jacobras.cloudbridge.model.CloudItemId;nl.jacobras.cloudbridge.model.FilePath){}[0]
     final suspend fun moveFolder(nl.jacobras.cloudbridge.model/CloudItemId, nl.jacobras.cloudbridge.model/FolderPath): nl.jacobras.cloudbridge.model/CloudFolder // nl.jacobras.cloudbridge.service.onedrive/OneDriveService.moveFolder|moveFolder(nl.jacobras.cloudbridge.model.CloudItemId;nl.jacobras.cloudbridge.model.FolderPath){}[0]
+    final suspend fun moveItems(kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchMoveEntry>): kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchMoveResult> // nl.jacobras.cloudbridge.service.onedrive/OneDriveService.moveItems|moveItems(kotlin.collections.List<nl.jacobras.cloudbridge.batch.BatchMoveEntry>){}[0]
     final suspend fun updateFile(nl.jacobras.cloudbridge.model/CloudItemId, kotlin.coroutines/SuspendFunction0<kotlinx.io/Source>, kotlin/Long?, kotlin/String, kotlin/Function2<kotlin/Long, kotlin/Long?, kotlin/Unit>?): nl.jacobras.cloudbridge.model/CloudFile // nl.jacobras.cloudbridge.service.onedrive/OneDriveService.updateFile|updateFile(nl.jacobras.cloudbridge.model.CloudItemId;kotlin.coroutines.SuspendFunction0<kotlinx.io.Source>;kotlin.Long?;kotlin.String;kotlin.Function2<kotlin.Long,kotlin.Long?,kotlin.Unit>?){}[0]
     final suspend fun updateFile(nl.jacobras.cloudbridge.model/CloudItemId, kotlin/String): nl.jacobras.cloudbridge.model/CloudFile // nl.jacobras.cloudbridge.service.onedrive/OneDriveService.updateFile|updateFile(nl.jacobras.cloudbridge.model.CloudItemId;kotlin.String){}[0]
     final suspend fun uploadTextFiles(kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchTextUploadEntry>, kotlin/Function1<nl.jacobras.cloudbridge.batch/BatchUploadProgress, kotlin/Unit>?): kotlin.collections/List<nl.jacobras.cloudbridge.batch/BatchUploadResult<nl.jacobras.cloudbridge.batch/BatchTextUploadEntry>> // nl.jacobras.cloudbridge.service.onedrive/OneDriveService.uploadTextFiles|uploadTextFiles(kotlin.collections.List<nl.jacobras.cloudbridge.batch.BatchTextUploadEntry>;kotlin.Function1<nl.jacobras.cloudbridge.batch.BatchUploadProgress,kotlin.Unit>?){}[0]

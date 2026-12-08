@@ -283,6 +283,38 @@ try {
 
 On WebDAV, the id of an item is its path, so the returned item has a new id.
 
+### Batch moves
+
+Dropbox and OneDrive can move multiple files and folders at once with `BatchMoveCloudService`. Check
+for support with a cast:
+
+```kotlin
+val batchService = service as? BatchMoveCloudService
+if (batchService != null) {
+    val results = batchService.moveItems(
+        listOf(
+            BatchMoveEntry.File(fileId, "/Archive/a.txt".asFilePath()),
+            BatchMoveEntry.Folder(folderId, "/Archive/Photos".asFolderPath())
+        )
+    )
+    for (result in results) {
+        when (result) {
+            is BatchMoveResult.Success -> println("Moved to ${result.item.path}")
+            is BatchMoveResult.Failure -> println("Failed ${result.entry}: ${result.error}")
+        }
+    }
+}
+```
+
+* Results are in the same order as the entries. One failing entry doesn't stop the others, and
+  errors are returned in `BatchMoveResult.Failure` instead of thrown.
+* **Dropbox** moves up to 1000 items per request, so the namespace is locked once per batch
+  instead of once per item. Dropbox rejects the whole batch if the paths of entries are the same
+  or nested.
+* **OneDrive** sends up to 20 moves per request
+  ([Graph limit](https://learn.microsoft.com/en-us/graph/json-batching)), and rate-limited moves
+  are retried in a new batch. Each target folder is looked up once.
+
 ## Deleting a file or folder
 
 ```kotlin

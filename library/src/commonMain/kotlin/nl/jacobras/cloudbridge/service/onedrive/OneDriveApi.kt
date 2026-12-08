@@ -203,10 +203,10 @@ internal data class GraphBatchSubRequest(
     val headers: Map<String, String>,
 
     /**
-     * Base64 encoded.
+     * A JSON object for a JSON request, otherwise the Base64 encoded content as a string.
      */
     @SerialName("body")
-    val body: String
+    val body: JsonElement
 )
 
 @Serializable

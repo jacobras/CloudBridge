@@ -19,13 +19,18 @@ import io.ktor.http.encodeURLPathPart
 import kotlinx.io.Sink
 import kotlinx.io.Source
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import nl.jacobras.cloudbridge.CloudBridgeException
 import nl.jacobras.cloudbridge.auth.ClientInfo
 import nl.jacobras.cloudbridge.auth.CloudAccessToken
 import nl.jacobras.cloudbridge.auth.OAuthTokenRefresher
 import nl.jacobras.cloudbridge.auth.TokenRefresher
 import nl.jacobras.cloudbridge.auth.TokenResponse
+import nl.jacobras.cloudbridge.batch.BatchMoveCloudService
+import nl.jacobras.cloudbridge.batch.BatchMoveEntry
+import nl.jacobras.cloudbridge.batch.BatchMoveResult
 import nl.jacobras.cloudbridge.batch.BatchTextUploadCloudService
 import nl.jacobras.cloudbridge.batch.BatchTextUploadEntry
 import nl.jacobras.cloudbridge.batch.BatchUploadProgress
@@ -81,7 +86,7 @@ public class OneDriveService internal constructor(
     tokenRefresher = tokenRefresher,
     onTokenRefreshed = onTokenRefreshed,
     clock = clock
-), DeltaCloudService, BatchTextUploadCloudService {
+), DeltaCloudService, BatchTextUploadCloudService, BatchMoveCloudService {
 
     override val baseUrl: String = "https://graph.microsoft.com/"
     internal val api = ktorfit.createOneDriveApi()
@@ -314,7 +319,130 @@ public class OneDriveService internal constructor(
             setResult(request.index, uploadOnItsOwn(entries[request.index]))
         }
 
-        var pending = fitting
+        runGraphBatches(
+            requests = fitting,
+            onResponse = { index, response ->
+                setResult(
+                    index,
+                    response.toBatchResult(entries[index])
+                )
+            },
+            onFailure = { index, error ->
+                results[index] = BatchUploadResult.Failure(entries[index], error)
+            }
+        )
+
+        return results.map { checkNotNull(it) }
+    }
+
+    override suspend fun moveItems(entries: List<BatchMoveEntry>): List<BatchMoveResult> {
+        val results = arrayOfNulls<BatchMoveResult>(entries.size)
+
+        val parentIds = entries.map { it.newParent }.distinct().associateWith { parent ->
+            try {
+                Result.success(resolveParentId(parent))
+            } catch (e: CloudBridgeException) {
+                Result.failure(e)
+            }
+        }
+
+        val requests = entries.mapIndexedNotNull { index, entry ->
+            parentIds.getValue(entry.newParent).fold(
+                onSuccess = { parentId ->
+                    PendingBatchRequest(index, entry.toMoveSubRequest(index.toString(), parentId))
+                },
+                onFailure = { error ->
+                    results[index] = BatchMoveResult.Failure(entry, error as CloudBridgeException)
+                    null
+                }
+            )
+        }
+
+        runGraphBatches(
+            requests = requests,
+            onResponse = { index, response ->
+                results[index] = response.toMoveResult(entries[index])
+            },
+            onFailure = { index, error ->
+                results[index] = BatchMoveResult.Failure(entries[index], error)
+            }
+        )
+
+        return results.map { checkNotNull(it) }
+    }
+
+    private val BatchMoveEntry.newParent: FolderPath
+        get() = when (this) {
+            is BatchMoveEntry.File -> newPath.toFolderPath()
+            is BatchMoveEntry.Folder -> newPath.parent
+        }
+
+    private val BatchMoveEntry.newName: String
+        get() = when (this) {
+            is BatchMoveEntry.File -> newPath.name
+            is BatchMoveEntry.Folder -> newPath.name
+        }
+
+    private fun BatchMoveEntry.toMoveSubRequest(
+        requestId: String,
+        parentId: String
+    ): GraphBatchSubRequest {
+        val arg = MoveArg(name = newName, parent = MoveParentReference(parentId))
+        return GraphBatchSubRequest(
+            id = requestId,
+            method = "PATCH",
+            url = "/me/drive/items/${id.value.encodeURLPathPart()}",
+            headers = mapOf(HttpHeaders.ContentType to "application/json"),
+            body = json.encodeToJsonElement(arg)
+        )
+    }
+
+    private fun GraphBatchSubResponse?.toMoveResult(entry: BatchMoveEntry): BatchMoveResult {
+        val itemId = entry.id.value
+        if (this == null) {
+            return BatchMoveResult.Failure(
+                entry,
+                CloudBridgeException.Unknown(IllegalStateException("Missing batch response for '$itemId'"))
+            )
+        }
+        if (status !in 200..299) {
+            val error = mapStatus(
+                status = HttpStatusCode.fromValue(status),
+                itemId = itemId,
+                retryAfter = retryAfter(),
+                cause = IllegalStateException("Batch move of '$itemId' failed with HTTP $status: $body")
+            )
+            return BatchMoveResult.Failure(entry, error)
+        }
+        return try {
+            val item =
+                mapUnknownErrors { json.decodeFromJsonElement<DriveItem>(checkNotNull(body)) }
+            // Graph fails instead of renaming on a conflict, so the item is at the requested path.
+            val movedItem = when (entry) {
+                is BatchMoveEntry.File -> item.toCloudFile(entry.newPath)
+                is BatchMoveEntry.Folder -> CloudFolder(
+                    id = CloudItemId(item.id),
+                    path = entry.newPath,
+                    name = item.name
+                )
+            }
+            BatchMoveResult.Success(entry, movedItem)
+        } catch (e: CloudBridgeException) {
+            BatchMoveResult.Failure(entry, e)
+        }
+    }
+
+    /**
+     * Sends [requests] in `$batch` requests and sends rate-limited requests again in new batches.
+     * Calls [onResponse] for every request that got a response other than 429 (or no response at
+     * all), and [onFailure] for requests of which the batch failed or that stayed rate-limited.
+     */
+    private suspend fun runGraphBatches(
+        requests: List<PendingBatchRequest>,
+        onResponse: suspend (index: Int, response: GraphBatchSubResponse?) -> Unit,
+        onFailure: (index: Int, error: CloudBridgeException) -> Unit
+    ) {
+        var pending = requests
         var attempt = 0
         while (pending.isNotEmpty()) {
             val rateLimited = mutableListOf<PendingBatchRequest>()
@@ -323,9 +451,7 @@ public class OneDriveService internal constructor(
                 val responses = try {
                     sendBatch(GraphBatchRequest(batch.map { it.request })).responses.associateBy { it.id }
                 } catch (e: CloudBridgeException) {
-                    batch.forEach {
-                        results[it.index] = BatchUploadResult.Failure(entries[it.index], e)
-                    }
+                    batch.forEach { onFailure(it.index, e) }
                     continue
                 }
                 for (request in batch) {
@@ -337,7 +463,7 @@ public class OneDriveService internal constructor(
                             retryAfter = maxOf(retryAfter ?: responseRetryAfter, responseRetryAfter)
                         }
                     } else {
-                        setResult(request.index, response.toBatchResult(entries[request.index]))
+                        onResponse(request.index, response)
                     }
                 }
             }
@@ -347,18 +473,13 @@ public class OneDriveService internal constructor(
                 val retryDelay = batchRetryDelay(retryAfter, attempt++)
                 if (retryDelay == null) {
                     pending.forEach {
-                        results[it.index] = BatchUploadResult.Failure(
-                            entries[it.index],
-                            CloudBridgeException.RateLimitException(retryAfter)
-                        )
+                        onFailure(it.index, CloudBridgeException.RateLimitException(retryAfter))
                     }
                     break
                 }
                 rateLimiter?.pause(retryDelay)
             }
         }
-
-        return results.map { checkNotNull(it) }
     }
 
     private suspend fun sendBatch(request: GraphBatchRequest): GraphBatchResponse {
@@ -388,7 +509,7 @@ public class OneDriveService internal constructor(
             method = "PUT",
             url = url,
             headers = mapOf(HttpHeaders.ContentType to "text/plain"),
-            body = Base64.encode(content.encodeToByteArray())
+            body = JsonPrimitive(Base64.encode(content.encodeToByteArray()))
         )
     }
 
@@ -530,13 +651,7 @@ public class OneDriveService internal constructor(
      * Graph moves items by parent folder id, so that's looked up first.
      */
     private suspend fun move(id: CloudItemId, parent: FolderPath, name: String): DriveItem {
-        val parentId = if (parent.isRoot) {
-            getAppRootId().id
-        } else {
-            tryCall(parent.toString()) {
-                api.getItemByPath(parent.toString(withLeadingSlash = false)).id
-            }
-        }
+        val parentId = resolveParentId(parent)
         val arg = MoveArg(
             name = name,
             parent = MoveParentReference(parentId)
@@ -546,6 +661,19 @@ public class OneDriveService internal constructor(
                 id = id.value,
                 content = json.encodeToString(arg)
             )
+        }
+    }
+
+    /**
+     * Looks up the id of [parent], which Graph needs to move an item into it.
+     */
+    private suspend fun resolveParentId(parent: FolderPath): String {
+        return if (parent.isRoot) {
+            getAppRootId().id
+        } else {
+            tryCall(parent.toString()) {
+                api.getItemByPath(parent.toString(withLeadingSlash = false)).id
+            }
         }
     }
 
@@ -707,12 +835,12 @@ private const val BATCH_MAX_BYTES = 3_500_000L
 private const val BATCH_REQUEST_OVERHEAD = 100
 
 /**
- * A request of [BatchTextUploadCloudService.uploadTextFiles], for the entry at [index].
+ * A request in a `$batch` request, for the entry at [index].
  */
 private class PendingBatchRequest(
     val index: Int,
     val request: GraphBatchSubRequest
 ) {
     val estimatedSize: Long =
-        (request.url.length + request.body.length + BATCH_REQUEST_OVERHEAD).toLong()
+        (request.url.length + request.body.toString().length + BATCH_REQUEST_OVERHEAD).toLong()
 }

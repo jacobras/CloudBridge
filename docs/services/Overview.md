@@ -3,16 +3,17 @@
 These subpages show how to authenticate on each platform, and any remarks/limitations of specific
 services.
 
-| Service                        | Data in app folder          | Support              | Delta support | Chunk size  | Batch upload         |
-|--------------------------------|-----------------------------|----------------------|---------------|-------------|----------------------|
-| [Dropbox](Dropbox.md)          | 👁️ Visible to users         | ✔️ All platforms     | ✅ Yes        | 8 MB [^4]   | ✅ Text<br>✅ Binary |
-| [Google Drive](GoogleDrive.md) | 📦 Not visible to users[^1] | ✔️ All platforms     | ✅ Yes        | 10 MB [^5]  | No[^7]               |
-| [OneDrive](OneDrive.md)        | 👁️ Visible to users         | ✔️ All platforms     | ✅ Yes        | 10 MB [^6]  | ✅ Text<br>❌ Binary |
-| [WebDAV](WebDAV.md)            | 👁️ Visible to users         | ✔️ All platforms[^2] | No[^3]        | Not chunked | No                   |
+| Service                        | Data in app folder          | Support              | Delta support | Chunk size  | Batch support                                         |
+|--------------------------------|-----------------------------|----------------------|---------------|-------------|-------------------------------------------------------|
+| [Dropbox](Dropbox.md)          | 👁️ Visible to users         | ✔️ All platforms     | ✅ Yes        | 8 MB [^4]   | ✅ Text upload<br>✅ Binary upload<br>✅ Moving files |
+| [Google Drive](GoogleDrive.md) | 📦 Not visible to users[^1] | ✔️ All platforms     | ✅ Yes        | 10 MB [^5]  | No[^7]                                                |
+| [OneDrive](OneDrive.md)        | 👁️ Visible to users         | ✔️ All platforms     | ✅ Yes        | 10 MB [^6]  | ✅ Text upload<br>❌ Binary upload<br>✅ Moving files |
+| [WebDAV](WebDAV.md)            | 👁️ Visible to users         | ✔️ All platforms[^2] | No[^3]        | Not chunked | No                                                    |
 
 - "All platforms" means Android, iOS, desktop (JVM) and web (JS/WASM).
 - "Chunk size" is the size of each part in which files larger than 10 MB are uploaded.
 - "[Batch uploads](../api/Files.md#batch-uploads)" means uploading multiple files at once .
+- "[Batch move](../api/Files.md#batch-moves)" means moving multiple files and folders at once.
 
 [^1]: "App data not visible" means the user will not see the app files when opening the cloud folder
 themselves (e.g. on user's desktop or in the web interface of Google
