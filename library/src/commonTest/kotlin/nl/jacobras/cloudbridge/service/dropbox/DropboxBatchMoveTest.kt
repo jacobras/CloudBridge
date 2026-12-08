@@ -119,6 +119,29 @@ class DropboxBatchMoveTest {
     }
 
     @Test
+    fun `async job is first checked after 500 ms, then every 2 seconds`() = runTest {
+        val checkTimes = mutableListOf<Long>()
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/2/files/move_batch_v2" -> respondJson("""{".tag":"async_job_id","async_job_id":"job1"}""")
+                else -> {
+                    checkTimes += testScheduler.currentTime
+                    if (checkTimes.size < 3) {
+                        respondJson("""{".tag":"in_progress"}""")
+                    } else {
+                        respondJson("""{".tag":"complete","entries":[]}""")
+                    }
+                }
+            }
+        }
+        val service = service(engine)
+
+        service.moveItems(listOf(BatchMoveEntry.File(CloudItemId("id:a"), "/b.txt".asFilePath())))
+
+        assertThat(checkTimes).containsExactly(500L, 2_500L, 4_500L)
+    }
+
+    @Test
     fun `failures are mapped per entry`() = runTest {
         val engine = MockEngine { request ->
             val entries = request.moveEntries()

@@ -59,6 +59,7 @@ import nl.jacobras.cloudbridge.util.retryAfter
 import nl.jacobras.cloudbridge.util.transferTo
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -95,6 +96,7 @@ public class DropboxService internal constructor(
     internal val api = ktorfit.createDropboxApi()
     private val apiWithoutAuth = ktorfitWithoutAuth.createDropboxApi()
     internal var uploadChunkSize = DEFAULT_CHUNK_SIZE
+    internal var moveBatchFirstPollDelay = DEFAULT_MOVE_BATCH_FIRST_POLL_DELAY
     internal var moveBatchPollInterval = DEFAULT_MOVE_BATCH_POLL_INTERVAL
 
     override val errorMapper: ResponseException.(String) -> CloudBridgeException = { itemId ->
@@ -220,8 +222,10 @@ public class DropboxService internal constructor(
             ?: throw unexpectedMoveBatchStatus(launch.tag)
 
         val checkArg = Json.encodeToString(MoveBatchCheckArg(jobId))
+        var pollDelay = moveBatchFirstPollDelay
         while (true) {
-            delay(moveBatchPollInterval)
+            delay(pollDelay)
+            pollDelay = moveBatchPollInterval
             val status = tryCall { api.moveBatchCheck(checkArg) }
             when (status.tag) {
                 "complete" -> return status.entries.orEmpty()
@@ -744,6 +748,14 @@ private const val BATCH_UPLOAD_PARALLELISM = 5
 internal const val MOVE_BATCH_MAX_ENTRIES = 1000
 
 /**
- * How long to wait between checks of an asynchronous `move_batch_v2` job.
+ * How long to wait before the first check of an asynchronous `move_batch_v2` job, so small
+ * batches return quickly.
  */
-private val DEFAULT_MOVE_BATCH_POLL_INTERVAL = 500.milliseconds
+private val DEFAULT_MOVE_BATCH_FIRST_POLL_DELAY = 500.milliseconds
+
+/**
+ * How long to wait between later checks of an asynchronous `move_batch_v2` job. Dropbox moves
+ * about one entry per second, so larger batches take minutes and polling more often only costs
+ * requests that count towards the rate limit.
+ */
+private val DEFAULT_MOVE_BATCH_POLL_INTERVAL = 2.seconds
