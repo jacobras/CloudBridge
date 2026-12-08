@@ -253,7 +253,7 @@ public class DropboxService internal constructor(
     override suspend fun createFile(path: FilePath, content: String): CloudFile {
         return tryCall(path.toString(), isWrite = true) {
             val response = api.uploadFile(
-                arguments = Json.encodeToString(
+                arguments = dropboxApiArg(
                     DropboxUploadArg(
                         path = path.toString(),
                         mode = Mode.Add
@@ -268,7 +268,7 @@ public class DropboxService internal constructor(
     override suspend fun updateFile(id: CloudItemId, content: String): CloudFile {
         return tryCall(id.value, isWrite = true) {
             val response = api.uploadFile(
-                arguments = Json.encodeToString(
+                arguments = dropboxApiArg(
                     DropboxUploadArg(
                         path = id.value,
                         mode = Mode.Overwrite
@@ -328,14 +328,14 @@ public class DropboxService internal constructor(
                     isLast && offset == 0L -> {
                         // Just one chunk: immediate upload.
                         response = api.uploadFile(
-                            arguments = Json.encodeToString(arg),
+                            arguments = dropboxApiArg(arg),
                             content = chunk
                         )
                     }
                     offset == 0L -> {
                         // First chunk: start upload session.
                         sessionId = api.uploadSessionStart(
-                            arguments = Json.encodeToString(UploadSessionStartArg()),
+                            arguments = dropboxApiArg(UploadSessionStartArg()),
                             content = chunk
                         ).sessionId
                     }
@@ -346,7 +346,7 @@ public class DropboxService internal constructor(
                             offset = offset
                         )
                         response = api.uploadSessionFinish(
-                            arguments = Json.encodeToString(UploadSessionFinishArg(cursor, arg)),
+                            arguments = dropboxApiArg(UploadSessionFinishArg(cursor, arg)),
                             content = chunk
                         )
                     }
@@ -357,7 +357,7 @@ public class DropboxService internal constructor(
                             offset = offset
                         )
                         api.uploadSessionAppend(
-                            arguments = Json.encodeToString(UploadSessionAppendArg(cursor)),
+                            arguments = dropboxApiArg(UploadSessionAppendArg(cursor)),
                             content = chunk
                         )
                     }
@@ -463,7 +463,7 @@ public class DropboxService internal constructor(
             tryCall(itemId) {
                 if (offset == 0L) {
                     sessionId = api.uploadSessionStart(
-                        arguments = Json.encodeToString(UploadSessionStartArg(close = isLast)),
+                        arguments = dropboxApiArg(UploadSessionStartArg(close = isLast)),
                         content = chunk
                     ).sessionId
                 } else {
@@ -475,7 +475,7 @@ public class DropboxService internal constructor(
                         close = isLast
                     )
                     api.uploadSessionAppend(
-                        arguments = Json.encodeToString(appendArg),
+                        arguments = dropboxApiArg(appendArg),
                         content = chunk
                     )
                 }
@@ -575,12 +575,12 @@ public class DropboxService internal constructor(
 
     override suspend fun downloadFile(id: CloudItemId): String = tryCall(id.value) {
         api.downloadFile(
-            arguments = Json.encodeToString(DropboxDownloadArg(path = id.value))
+            arguments = dropboxApiArg(DropboxDownloadArg(path = id.value))
         )
     }
 
     override suspend fun downloadFile(id: CloudItemId, sink: Sink): Unit = tryCall(id.value) {
-        val arg = Json.encodeToString(DropboxDownloadArg(path = id.value))
+        val arg = dropboxApiArg(DropboxDownloadArg(path = id.value))
         api.downloadFileStreaming(arg).execute { it.bodyAsChannel().transferTo(sink) }
     }
 

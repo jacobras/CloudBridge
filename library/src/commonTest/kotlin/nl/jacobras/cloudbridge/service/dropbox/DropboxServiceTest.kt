@@ -465,6 +465,53 @@ class DropboxServiceTest {
     }
 
     @Test
+    fun `non-ASCII path is escaped in upload header`() = runTest {
+        val engine = MockEngine {
+            respond(
+                content = UPLOAD_RESPONSE,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val service = DropboxService(
+            clientInfo = testClientInfo,
+            token = CloudAccessToken("valid"),
+            httpClientOverride = HttpClient(engine) { applyDefaults() }
+        )
+
+        service.createFile(path = "/Grammar - Français/.notebook.yaml".asFilePath(), content = "x")
+
+        assertThat(engine.requestHistory).single().given {
+            assertThat(it.headers["Dropbox-API-Arg"])
+                .isEqualTo("""{"path":"/Grammar - Fran${BS}u00e7ais/.notebook.yaml","mode":"add"}""")
+        }
+    }
+
+    @Test
+    fun `non-ASCII path is escaped in download header`() = runTest {
+        val engine = MockEngine {
+            respond(
+                content = "content",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/octet-stream")
+            )
+        }
+        val service = DropboxService(
+            clientInfo = testClientInfo,
+            token = CloudAccessToken("valid"),
+            httpClientOverride = HttpClient(engine) { applyDefaults() }
+        )
+
+        service.downloadFile(CloudItemId("/Français/notes.txt"))
+        service.downloadFile(CloudItemId("/Français/notes.txt"), Buffer())
+
+        assertThat(engine.requestHistory.map { it.headers["Dropbox-API-Arg"] }).containsExactly(
+            """{"path":"/Fran${BS}u00e7ais/notes.txt"}""",
+            """{"path":"/Fran${BS}u00e7ais/notes.txt"}"""
+        )
+    }
+
+    @Test
     fun `large binary file uploads in a session`() = runTest {
         val engine = MockEngine { request ->
             respond(
