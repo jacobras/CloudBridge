@@ -18,6 +18,11 @@ internal class BatchProgressTracker(
     private val totals = sizes.toMutableList()
     private var filesUploaded = 0
 
+    // Running aggregates, so each report takes constant time regardless of batch size.
+    private var batchBytesSent = 0L
+    private var knownTotalBytes = sizes.sumOf { it ?: 0L }
+    private var unknownSizeCount = sizes.count { it == null }
+
     /**
      * Reports that the server accepted the content of entry [index] up to [bytesSent].
      *
@@ -26,9 +31,9 @@ internal class BatchProgressTracker(
     suspend fun onChunkSent(index: Int, bytesSent: Long, totalBytes: Long?) {
         if (onProgress == null) return
         mutex.withLock {
-            this.bytesSent[index] = bytesSent
+            setBytesSent(index, bytesSent)
             if (totalBytes != null) {
-                totals[index] = totalBytes
+                setTotal(index, totalBytes)
             }
             report(index)
         }
@@ -51,25 +56,36 @@ internal class BatchProgressTracker(
     suspend fun onFileSentAndUploaded(index: Int) {
         if (onProgress == null) return
         mutex.withLock {
-            bytesSent[index] = totals[index] ?: bytesSent[index]
+            totals[index]?.let { setBytesSent(index, it) }
             filesUploaded++
             report(index)
         }
     }
 
-    private fun report(index: Int) {
-        val batchTotalBytes = if (totals.all { it != null }) {
-            totals.sumOf { checkNotNull(it) }
+    private fun setBytesSent(index: Int, value: Long) {
+        batchBytesSent += value - bytesSent[index]
+        bytesSent[index] = value
+    }
+
+    private fun setTotal(index: Int, value: Long) {
+        val previous = totals[index]
+        if (previous == null) {
+            unknownSizeCount--
+            knownTotalBytes += value
         } else {
-            null
+            knownTotalBytes += value - previous
         }
+        totals[index] = value
+    }
+
+    private fun report(index: Int) {
         onProgress?.invoke(
             BatchUploadProgress(
                 entryIndex = index,
                 entryBytesSent = bytesSent[index],
                 entryTotalBytes = totals[index],
-                batchBytesSent = bytesSent.sum(),
-                batchTotalBytes = batchTotalBytes,
+                batchBytesSent = batchBytesSent,
+                batchTotalBytes = if (unknownSizeCount == 0) knownTotalBytes else null,
                 filesUploaded = filesUploaded
             )
         )
