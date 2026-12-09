@@ -214,6 +214,28 @@ class DropboxBatchUploadTest {
     }
 
     @Test
+    fun `source throwing a non-IO exception fails only that entry`() = runTest {
+        val engine = batchEngine()
+        val service = service(engine)
+
+        val results = service.uploadFiles(
+            listOf(
+                BatchBinaryUploadEntry.Create("/a.txt".asFilePath(), source = { bufferOf(3) }),
+                BatchBinaryUploadEntry.Create(
+                    "/b.txt".asFilePath(),
+                    source = { throw IllegalStateException("No permission") }
+                )
+            )
+        )
+
+        assertThat(results[0]).isInstanceOf<BatchUploadResult.Success<BatchBinaryUploadEntry>>()
+        assertThat(results[1]).isInstanceOf<BatchUploadResult.Failure<BatchBinaryUploadEntry>>()
+            .prop(BatchUploadResult.Failure<BatchBinaryUploadEntry>::error)
+            .isInstanceOf<CloudBridgeException.Unknown>()
+        assertThat(engine.finishBatchSizes()).containsExactly(1)
+    }
+
+    @Test
     fun `more than 1000 entries are committed in multiple batches`() = runTest {
         val engine = batchEngine()
         val service = service(engine)

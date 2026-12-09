@@ -5,6 +5,7 @@ import io.ktor.client.plugins.ResponseException
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpStatusCode
 import io.ktor.utils.io.core.toByteArray
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -53,6 +54,7 @@ import nl.jacobras.cloudbridge.service.LIST_PAGE_SIZE
 import nl.jacobras.cloudbridge.service.oauth.OAuthCloudService
 import nl.jacobras.cloudbridge.util.BatchProgressTracker
 import nl.jacobras.cloudbridge.util.forEachChunk
+import nl.jacobras.cloudbridge.util.isFatal
 import nl.jacobras.cloudbridge.util.mapUnknownErrors
 import nl.jacobras.cloudbridge.util.reportChunkSent
 import nl.jacobras.cloudbridge.util.retryAfter
@@ -391,6 +393,7 @@ public class DropboxService internal constructor(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     override suspend fun uploadFiles(
         entries: List<BatchBinaryUploadEntry>,
         onProgress: ((BatchUploadProgress) -> Unit)?
@@ -414,6 +417,18 @@ public class DropboxService internal constructor(
                             }
                         } catch (e: CloudBridgeException) {
                             results[index] = BatchUploadResult.Failure(entry, e)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            // Such as a SecurityException from the source. Failing only this entry
+                            // keeps it from cancelling the others before they're committed.
+                            if (e.isFatal()) {
+                                throw e
+                            }
+                            results[index] = BatchUploadResult.Failure(
+                                entry = entry,
+                                error = CloudBridgeException.Unknown(e)
+                            )
                         }
                     }
                 }
