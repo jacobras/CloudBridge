@@ -209,6 +209,35 @@ class OneDriveBatchMoveTest {
     }
 
     @Test
+    fun `entry moving into a folder that is moved in the same batch is rejected`() = runTest {
+        // The folder lookup responds with a folder named "old" in the root, so this also checks
+        // that paths are compared case-insensitively.
+        val engine = MockEngine { request -> respondToMove(request) }
+        val service = service(engine)
+
+        val results = service.moveItems(
+            listOf(
+                BatchMoveEntry.Folder(CloudItemId("old"), "/Renamed".asFolderPath()),
+                BatchMoveEntry.File(CloudItemId("a"), "/Old/a.txt".asFilePath()),
+                BatchMoveEntry.Folder(CloudItemId("b"), "/Old/Sub/b".asFolderPath()),
+                BatchMoveEntry.File(CloudItemId("c"), "/Archive/c.txt".asFilePath())
+            )
+        )
+
+        assertThat(results[0]).isInstanceOf<BatchMoveResult.Success>()
+        assertThat(results[1]).isInstanceOf<BatchMoveResult.Failure>()
+            .prop(BatchMoveResult.Failure::error)
+            .isInstanceOf<CloudBridgeException.IllegalArgumentException>()
+        assertThat(results[2]).isInstanceOf<BatchMoveResult.Failure>()
+            .prop(BatchMoveResult.Failure::error)
+            .isInstanceOf<CloudBridgeException.IllegalArgumentException>()
+        assertThat(results[3]).isInstanceOf<BatchMoveResult.Success>()
+        assertThat(
+            engine.requestHistory.last().subRequests().map { it["id"]!!.jsonPrimitive.content })
+            .containsExactly("0", "3")
+    }
+
+    @Test
     fun `empty batch sends no requests`() = runTest {
         val engine = MockEngine { error("No request expected") }
         val service = service(engine)

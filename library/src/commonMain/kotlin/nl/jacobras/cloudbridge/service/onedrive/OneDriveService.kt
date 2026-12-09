@@ -339,7 +339,36 @@ public class OneDriveService internal constructor(
     override suspend fun moveItems(entries: List<BatchMoveEntry>): List<BatchMoveResult> {
         val results = arrayOfNulls<BatchMoveResult>(entries.size)
 
-        val parentIds = entries.map { it.newParent }.distinct().associateWith { parent ->
+        // Destinations are resolved to folder ids up front and Graph runs sub-requests in any
+        // order. A destination inside a folder that's moved in the same call would resolve to an
+        // id that then lives elsewhere, so the item would silently end up at the folder's new
+        // location. Such entries are rejected instead.
+        val movedFolders = mutableMapOf<Int, FolderPath>()
+        entries.forEachIndexed { index, entry ->
+            if (entry !is BatchMoveEntry.Folder) return@forEachIndexed
+            try {
+                movedFolders[index] = getFolderPath(entry.id)
+            } catch (e: CloudBridgeException) {
+                results[index] = BatchMoveResult.Failure(entry, e)
+            }
+        }
+        entries.forEachIndexed { index, entry ->
+            if (results[index] != null) return@forEachIndexed
+            val movedAncestor = movedFolders.entries.firstOrNull { (folderIndex, folder) ->
+                folderIndex != index && entry.newParent.isAtOrInside(folder)
+            }?.value
+            if (movedAncestor != null) {
+                results[index] = BatchMoveResult.Failure(
+                    entry,
+                    CloudBridgeException.IllegalArgumentException(
+                        "Destination '${entry.newParent}' is inside '$movedAncestor', which is moved in the same batch"
+                    )
+                )
+            }
+        }
+        val remaining = entries.indices.filter { results[it] == null }
+
+        val parentIds = remaining.map { entries[it].newParent }.distinct().associateWith { parent ->
             try {
                 Result.success(resolveParentId(parent))
             } catch (e: CloudBridgeException) {
@@ -347,7 +376,8 @@ public class OneDriveService internal constructor(
             }
         }
 
-        val requests = entries.mapIndexedNotNull { index, entry ->
+        val requests = remaining.mapNotNull { index ->
+            val entry = entries[index]
             parentIds.getValue(entry.newParent).fold(
                 onSuccess = { parentId ->
                     PendingBatchRequest(index, entry.toMoveSubRequest(index.toString(), parentId))
@@ -377,6 +407,20 @@ public class OneDriveService internal constructor(
             is BatchMoveEntry.File -> newPath.toFolderPath()
             is BatchMoveEntry.Folder -> newPath.parent
         }
+
+    /**
+     * Whether this path is [folder] or inside it. OneDrive paths are case-insensitive.
+     */
+    private fun FolderPath.isAtOrInside(folder: FolderPath): Boolean {
+        val path = toString().lowercase()
+        val folderPath = folder.toString().lowercase()
+        return path == folderPath || path.startsWith("$folderPath/")
+    }
+
+    private suspend fun getFolderPath(id: CloudItemId): FolderPath {
+        val item = tryCall(id.value) { api.getItemById(id.value) }
+        return item.resolveRelativePath().asFolderPath()
+    }
 
     private val BatchMoveEntry.newName: String
         get() = when (this) {

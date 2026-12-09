@@ -133,6 +133,11 @@ internal interface OneDriveApi {
         @Path("path", encoded = true) path: String
     ): DriveItem
 
+    @GET("v1.0/me/drive/items/{itemId}")
+    suspend fun getItemById(
+        @Path("itemId") id: String
+    ): DriveItem
+
     @PATCH("v1.0/me/drive/items/{itemId}")
     @Headers("Content-Type: application/json")
     suspend fun move(
