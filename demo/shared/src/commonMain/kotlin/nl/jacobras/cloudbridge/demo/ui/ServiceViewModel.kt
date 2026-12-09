@@ -12,13 +12,10 @@ import kotlinx.io.Buffer
 import kotlinx.io.IOException
 import kotlinx.io.buffered
 import kotlinx.io.readByteArray
-import kotlinx.io.readString
 import nl.jacobras.cloudbridge.CloudBridgeException
 import nl.jacobras.cloudbridge.CloudService
 import nl.jacobras.cloudbridge.batch.BatchBinaryUploadCloudService
 import nl.jacobras.cloudbridge.batch.BatchBinaryUploadEntry
-import nl.jacobras.cloudbridge.batch.BatchTextUploadCloudService
-import nl.jacobras.cloudbridge.batch.BatchTextUploadEntry
 import nl.jacobras.cloudbridge.batch.BatchUploadProgress
 import nl.jacobras.cloudbridge.batch.BatchUploadResult
 import nl.jacobras.cloudbridge.delta.DeltaCloudService
@@ -192,8 +189,9 @@ internal class ServiceViewModel(
     }
 
     /**
-     * Uploads [files] into the current folder: multiple files in a batch if the service supports
-     * it (a text batch if all files are .txt), otherwise concurrently, each in its own coroutine.
+     * Uploads [files] into the current folder: multiple files in a binary batch if the service
+     * supports it, otherwise concurrently, each in its own coroutine. Text files go through the
+     * binary batch too, as their extension doesn't establish their encoding.
      */
     fun uploadFiles(files: List<LocalFile>) {
         if (files.isEmpty() || uploadProgress.value != null) return
@@ -209,45 +207,13 @@ internal class ServiceViewModel(
         error.update { "" }
 
         // A single file goes through the regular upload, which needs fewer requests.
-        val isMultiple = files.size > 1
-        val allText = files.all { it.name.endsWith(".txt", ignoreCase = true) }
-        val textBatchService = service as? BatchTextUploadCloudService
         val batchService = service as? BatchBinaryUploadCloudService
-        when {
-            isMultiple && allText && textBatchService != null -> {
-                Logger.i { "Uploading ${files.size} files in a text batch" }
-                uploadTextBatch(textBatchService, files, targetFolder)
-            }
-            isMultiple && batchService != null -> {
-                Logger.i { "Uploading ${files.size} files in a batch" }
-                uploadBatch(batchService, files, targetFolder)
-            }
-            else -> {
-                Logger.i { "Uploading ${files.size} file(s) individually" }
-                uploadConcurrently(files, targetFolder)
-            }
-        }
-    }
-
-    private fun uploadTextBatch(
-        textBatchService: BatchTextUploadCloudService,
-        files: List<LocalFile>,
-        targetFolder: FolderPath
-    ) = viewModelScope.launch {
-        try {
-            val entries = files.map { file ->
-                BatchTextUploadEntry.Create(
-                    path = "${targetFolder.toString().trimEnd('/')}/${file.name}".asFilePath(),
-                    content = file.open().buffered().use { it.readString() }
-                )
-            }
-            val results = textBatchService.uploadTextFiles(entries, onProgress = ::onBatchProgress)
-            showFailures(files, results)
-        } catch (e: IOException) {
-            error.update { e.toString() }
-        } finally {
-            uploadProgress.update { null }
-            refresh(clearError = false)
+        if (files.size > 1 && batchService != null) {
+            Logger.i { "Uploading ${files.size} files in a batch" }
+            uploadBatch(batchService, files, targetFolder)
+        } else {
+            Logger.i { "Uploading ${files.size} file(s) individually" }
+            uploadConcurrently(files, targetFolder)
         }
     }
 
