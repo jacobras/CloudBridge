@@ -237,6 +237,25 @@ class OneDriveBatchUploadTest {
     }
 
     @Test
+    fun `Base64 encoded response body is decoded`() = runTest {
+        val engine = MockEngine { request ->
+            val id = request.subRequests().single()["id"]!!.jsonPrimitive.content
+            val body = Base64.encode(driveItemJson(id, "a.txt", ROOT_PATH).encodeToByteArray())
+            respondJson("""{"responses":[{"id":"$id","status":201,"body":"$body"}]}""")
+        }
+        val service = service(engine)
+
+        val results = service.uploadTextFiles(
+            listOf(BatchTextUploadEntry.Create("/a.txt".asFilePath(), "x"))
+        )
+
+        assertThat(results.single()).isInstanceOf<BatchUploadResult.Success<BatchTextUploadEntry>>()
+            .prop(BatchUploadResult.Success<BatchTextUploadEntry>::file)
+            .prop("id") { it.id.value }
+            .isEqualTo("0")
+    }
+
+    @Test
     fun `failing batch request fails all entries in it`() = runTest {
         val engine = MockEngine {
             respond(content = "", status = HttpStatusCode.InternalServerError)

@@ -19,6 +19,7 @@ import io.ktor.http.encodeURLPathPart
 import kotlinx.io.Sink
 import kotlinx.io.Source
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
@@ -410,13 +411,14 @@ public class OneDriveService internal constructor(
                 status = HttpStatusCode.fromValue(status),
                 itemId = itemId,
                 retryAfter = retryAfter(),
-                cause = IllegalStateException("Batch move of '$itemId' failed with HTTP $status: $body")
+                cause = IllegalStateException("Batch move of '$itemId' failed with HTTP $status: ${jsonBody()}")
             )
             return BatchMoveResult.Failure(entry, error)
         }
         return try {
-            val item =
-                mapUnknownErrors { json.decodeFromJsonElement<DriveItem>(checkNotNull(body)) }
+            val item = mapUnknownErrors {
+                json.decodeFromJsonElement<DriveItem>(checkNotNull(jsonBody()))
+            }
             // Graph fails instead of renaming on a conflict, so the item is at the requested path.
             val movedItem = when (entry) {
                 is BatchMoveEntry.File -> item.toCloudFile(entry.newPath)
@@ -557,6 +559,21 @@ public class OneDriveService internal constructor(
         return parseRetryAfterHeader(value, Clock.System.now())
     }
 
+    /**
+     * The JSON body of this response. Graph returns a body as a Base64 encoded string when the
+     * request body was Base64 encoded (such as an upload), so we first need to decode it.
+     */
+    private fun GraphBatchSubResponse.jsonBody(): JsonElement? {
+        val body = body
+        if (body !is JsonPrimitive || !body.isString) return body
+        return try {
+            json.parseToJsonElement(Base64.decode(body.content).decodeToString())
+        } catch (_: IllegalArgumentException) {
+            // Not Base64 or not JSON (SerializationException is an IllegalArgumentException).
+            body
+        }
+    }
+
     private suspend fun GraphBatchSubResponse?.toBatchResult(
         entry: BatchTextUploadEntry
     ): BatchUploadResult<BatchTextUploadEntry> {
@@ -572,13 +589,13 @@ public class OneDriveService internal constructor(
                 status = HttpStatusCode.fromValue(status),
                 itemId = itemId,
                 retryAfter = retryAfter(),
-                cause = IllegalStateException("Batch request for '$itemId' failed with HTTP $status: $body")
+                cause = IllegalStateException("Batch request for '$itemId' failed with HTTP $status: ${jsonBody()}")
             )
             return BatchUploadResult.Failure(entry, error)
         }
         return try {
             val item =
-                mapUnknownErrors { json.decodeFromJsonElement<DriveItem>(checkNotNull(body)) }
+                mapUnknownErrors { json.decodeFromJsonElement<DriveItem>(checkNotNull(jsonBody())) }
             val path = when (entry) {
                 is BatchTextUploadEntry.Create -> entry.path
                 is BatchTextUploadEntry.Update -> item.resolvePath()
