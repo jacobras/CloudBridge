@@ -1,5 +1,6 @@
 package nl.jacobras.cloudbridge.demo
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.io.IOException
 import kotlinx.io.Sink
 import kotlinx.io.Source
@@ -207,6 +208,12 @@ class DummyCloudService(
                 Result.success(entry.source().use { it.readByteArray() })
             } catch (e: IOException) {
                 Result.failure(CloudBridgeException.SourceReadException(e))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Such as a SecurityException from Android's content resolver. Failing only this
+                // entry keeps it from aborting the whole batch. Errors aren't caught: they're fatal.
+                Result.failure(CloudBridgeException.Unknown(e))
             }
         }
         val totalBytes = contents.sumOf { it.getOrNull()?.size?.toLong() ?: 0L }
