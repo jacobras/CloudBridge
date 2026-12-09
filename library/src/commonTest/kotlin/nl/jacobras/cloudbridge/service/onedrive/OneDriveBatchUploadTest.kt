@@ -42,6 +42,7 @@ import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.util.testClientInfo
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OneDriveBatchUploadTest {
@@ -199,6 +200,34 @@ class OneDriveBatchUploadTest {
     }
 
     @Test
+    fun `request asking to wait too long fails alone while others are retried`() = runTest {
+        var batchCount = 0
+        val engine = MockEngine { request ->
+            batchCount++
+            respondToBatch(
+                request,
+                retryAfterSeconds = { id -> if (id == "0") 60 else 1 }
+            ) { batchCount == 1 }
+        }
+        val service = service(engine)
+
+        val results = service.uploadTextFiles(
+            listOf("/a.txt", "/b.txt").map { BatchTextUploadEntry.Create(it.asFilePath(), "x") }
+        )
+
+        assertThat(results[0]).isInstanceOf<BatchUploadResult.Failure<BatchTextUploadEntry>>()
+            .prop(BatchUploadResult.Failure<BatchTextUploadEntry>::error)
+            .isInstanceOf<CloudBridgeException.RateLimitException>()
+            .prop(CloudBridgeException.RateLimitException::retryAfter)
+            .isEqualTo(60.seconds)
+        assertThat(results[1]).isInstanceOf<BatchUploadResult.Success<BatchTextUploadEntry>>()
+        assertThat(engine.requestHistory.map {
+            it.subRequests().map { r -> r["id"]!!.jsonPrimitive.content }
+        })
+            .containsExactly(listOf("0", "1"), listOf("1"))
+    }
+
+    @Test
     fun `failed requests are mapped per entry`() = runTest {
         val engine = MockEngine { request ->
             val ids = request.subRequests().map { it["id"]!!.jsonPrimitive.content }
@@ -299,13 +328,15 @@ class OneDriveBatchUploadTest {
     private suspend fun MockRequestHandleScope.respondToBatch(
         request: HttpRequestData,
         parentPath: String = ROOT_PATH,
+        retryAfterSeconds: (id: String) -> Int = { 1 },
         isRateLimited: (id: String) -> Boolean = { false }
     ): HttpResponseData {
         // Respond in reverse order, as Graph doesn't guarantee the order.
         val responses = request.subRequests().reversed().map {
             val id = it["id"]!!.jsonPrimitive.content
             if (isRateLimited(id)) {
-                """{"id":"$id","status":429,"headers":{"Retry-After":"1"},"body":{"error":{"code":"activityLimitReached"}}}"""
+                val retryAfter = retryAfterSeconds(id)
+                """{"id":"$id","status":429,"headers":{"Retry-After":"$retryAfter"},"body":{"error":{"code":"activityLimitReached"}}}"""
             } else {
                 """{"id":"$id","status":201,"body":${driveItemJson(id, "$id.txt", parentPath)}}"""
             }

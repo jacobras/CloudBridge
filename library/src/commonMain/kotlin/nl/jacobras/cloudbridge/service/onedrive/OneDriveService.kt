@@ -447,8 +447,7 @@ public class OneDriveService internal constructor(
         var pending = requests
         var attempt = 0
         while (pending.isNotEmpty()) {
-            val rateLimited = mutableListOf<PendingBatchRequest>()
-            var retryAfter: Duration? = null
+            val rateLimited = mutableListOf<Pair<PendingBatchRequest, Duration?>>()
             for (batch in pending.toBatches()) {
                 val responses = try {
                     sendBatch(GraphBatchRequest(batch.map { it.request })).responses.associateBy { it.id }
@@ -459,28 +458,33 @@ public class OneDriveService internal constructor(
                 for (request in batch) {
                     val response = responses[request.request.id]
                     if (response?.status == HttpStatusCode.TooManyRequests.value) {
-                        rateLimited += request
-                        val responseRetryAfter = response.retryAfter()
-                        if (responseRetryAfter != null) {
-                            retryAfter = maxOf(retryAfter ?: responseRetryAfter, responseRetryAfter)
-                        }
+                        rateLimited += request to response.retryAfter()
                     } else {
                         onResponse(request.index, response)
                     }
                 }
             }
-
-            pending = rateLimited
-            if (pending.isNotEmpty()) {
-                val retryDelay = batchRetryDelay(retryAfter, attempt++)
-                if (retryDelay == null) {
-                    pending.forEach {
-                        onFailure(it.index, CloudBridgeException.RateLimitException(retryAfter))
-                    }
-                    break
-                }
-                rateLimiter?.pause(retryDelay)
+            if (rateLimited.isEmpty()) {
+                break
             }
+
+            // Requests that asked to wait longer than allowed fail on their own, so they don't
+            // make the requests that can still be retried fail too.
+            val backoff = batchRetryBackoff(attempt++)
+            val maxRetryDelay = rateLimiter?.maxRetryDelay ?: Duration.ZERO
+            val (retryable, exceeded) = rateLimited.partition { (_, retryAfter) ->
+                backoff != null && maxOf(retryAfter ?: Duration.ZERO, backoff) <= maxRetryDelay
+            }
+            exceeded.forEach { (request, retryAfter) ->
+                onFailure(request.index, CloudBridgeException.RateLimitException(retryAfter))
+            }
+            if (retryable.isEmpty()) {
+                break
+            }
+
+            val retryAfter = retryable.mapNotNull { it.second }.maxOrNull() ?: Duration.ZERO
+            rateLimiter?.pause(maxOf(retryAfter, checkNotNull(backoff)))
+            pending = retryable.map { it.first }
         }
     }
 
@@ -540,13 +544,13 @@ public class OneDriveService internal constructor(
     }
 
     /**
-     * How long to wait before sending rate-limited batch requests again, or `null` to give up.
+     * The minimum time to wait before sending rate-limited batch requests again, or `null` to
+     * give up on all of them.
      */
-    private fun batchRetryDelay(retryAfter: Duration?, attempt: Int): Duration? {
+    private fun batchRetryBackoff(attempt: Int): Duration? {
         val limiter = rateLimiter ?: return null
         if (attempt >= limiter.maxRetries) return null
-        val backoff = 2.0.pow(attempt).seconds
-        return maxOf(retryAfter ?: Duration.ZERO, backoff).takeIf { it <= limiter.maxRetryDelay }
+        return 2.0.pow(attempt).seconds
     }
 
     private fun GraphBatchSubResponse.retryAfter(): Duration? {
