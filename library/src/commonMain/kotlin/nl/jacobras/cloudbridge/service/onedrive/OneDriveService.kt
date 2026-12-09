@@ -55,12 +55,14 @@ import nl.jacobras.cloudbridge.model.asFolderPath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.oauth.OAuthCloudService
 import nl.jacobras.cloudbridge.util.BatchProgressTracker
+import nl.jacobras.cloudbridge.util.base64Length
 import nl.jacobras.cloudbridge.util.forEachChunk
 import nl.jacobras.cloudbridge.util.mapUnknownErrors
 import nl.jacobras.cloudbridge.util.parseRetryAfterHeader
 import nl.jacobras.cloudbridge.util.reportChunkSent
 import nl.jacobras.cloudbridge.util.retryAfter
 import nl.jacobras.cloudbridge.util.transferTo
+import nl.jacobras.cloudbridge.util.utf8Size
 import kotlin.io.encoding.Base64
 import kotlin.math.pow
 import kotlin.time.Clock
@@ -301,7 +303,7 @@ public class OneDriveService internal constructor(
     ): List<BatchUploadResult<BatchTextUploadEntry>> {
         val results = arrayOfNulls<BatchUploadResult<BatchTextUploadEntry>>(entries.size)
         val progress = BatchProgressTracker(
-            sizes = entries.map { it.content.encodeToByteArray().size.toLong() },
+            sizes = entries.map { it.content.utf8Size() },
             onProgress = onProgress
         )
 
@@ -312,9 +314,7 @@ public class OneDriveService internal constructor(
             }
         }
 
-        val requests = entries.mapIndexed { index, entry ->
-            PendingBatchRequest(index, entry.toBatchSubRequest(requestId = index.toString()))
-        }
+        val requests = entries.mapIndexed { index, entry -> entry.toPendingBatchRequest(index) }
         val (fitting, tooLarge) = requests.partition { it.estimatedSize <= batchMaxBytes }
         for (request in tooLarge) {
             setResult(request.index, uploadOnItsOwn(entries[request.index]))
@@ -380,7 +380,7 @@ public class OneDriveService internal constructor(
             val entry = entries[index]
             parentIds.getValue(entry.newParent).fold(
                 onSuccess = { parentId ->
-                    PendingBatchRequest(index, entry.toMoveSubRequest(index.toString(), parentId))
+                    entry.toPendingMoveRequest(index, parentId)
                 },
                 onFailure = { error ->
                     results[index] = BatchMoveResult.Failure(entry, error as CloudBridgeException)
@@ -428,18 +428,21 @@ public class OneDriveService internal constructor(
             is BatchMoveEntry.Folder -> newPath.name
         }
 
-    private fun BatchMoveEntry.toMoveSubRequest(
-        requestId: String,
+    private fun BatchMoveEntry.toPendingMoveRequest(
+        index: Int,
         parentId: String
-    ): GraphBatchSubRequest {
-        val arg = MoveArg(name = newName, parent = MoveParentReference(parentId))
-        return GraphBatchSubRequest(
-            id = requestId,
-            method = "PATCH",
-            url = "/me/drive/items/${id.value.encodeURLPathPart()}",
-            headers = mapOf(HttpHeaders.ContentType to "application/json"),
-            body = json.encodeToJsonElement(arg)
-        )
+    ): PendingBatchRequest {
+        val url = "/me/drive/items/${id.value.encodeURLPathPart()}"
+        val body = json.encodeToJsonElement(MoveArg(name = newName, parent = MoveParentReference(parentId)))
+        return PendingBatchRequest(index, url, body.toString().length.toLong()) { requestId ->
+            GraphBatchSubRequest(
+                id = requestId,
+                method = "PATCH",
+                url = url,
+                headers = mapOf(HttpHeaders.ContentType to "application/json"),
+                body = body
+            )
+        }
     }
 
     private fun GraphBatchSubResponse?.toMoveResult(entry: BatchMoveEntry): BatchMoveResult {
@@ -494,13 +497,13 @@ public class OneDriveService internal constructor(
             val rateLimited = mutableListOf<Pair<PendingBatchRequest, Duration?>>()
             for (batch in pending.toBatches()) {
                 val responses = try {
-                    sendBatch(GraphBatchRequest(batch.map { it.request })).responses.associateBy { it.id }
+                    sendBatch(GraphBatchRequest(batch.map { it.createRequest(it.id) })).responses.associateBy { it.id }
                 } catch (e: CloudBridgeException) {
                     batch.forEach { onFailure(it.index, e) }
                     continue
                 }
                 for (request in batch) {
-                    val response = responses[request.request.id]
+                    val response = responses[request.id]
                     if (response?.status == HttpStatusCode.TooManyRequests.value) {
                         rateLimited += request to response.retryAfter()
                     } else {
@@ -543,7 +546,7 @@ public class OneDriveService internal constructor(
         }
     }
 
-    private fun BatchTextUploadEntry.toBatchSubRequest(requestId: String): GraphBatchSubRequest {
+    private fun BatchTextUploadEntry.toPendingBatchRequest(index: Int): PendingBatchRequest {
         val url = when (this) {
             is BatchTextUploadEntry.Create -> {
                 val pathPart = path.toString(withLeadingSlash = false).encodeURLPath()
@@ -554,13 +557,17 @@ public class OneDriveService internal constructor(
                 "/me/drive/items/$idPart/content"
             }
         }
-        return GraphBatchSubRequest(
-            id = requestId,
-            method = "PUT",
-            url = url,
-            headers = mapOf(HttpHeaders.ContentType to "text/plain"),
-            body = JsonPrimitive(Base64.encode(content.encodeToByteArray()))
-        )
+        // The body is a JSON string of the Base64 encoded content, which needs no escaping.
+        val bodySize = base64Length(content.utf8Size()) + 2
+        return PendingBatchRequest(index, url, bodySize) { requestId ->
+            GraphBatchSubRequest(
+                id = requestId,
+                method = "PUT",
+                url = url,
+                headers = mapOf(HttpHeaders.ContentType to "text/plain"),
+                body = JsonPrimitive(Base64.encode(content.encodeToByteArray()))
+            )
+        }
     }
 
     /**
@@ -900,12 +907,17 @@ private const val BATCH_MAX_BYTES = 3_500_000L
 private const val BATCH_REQUEST_OVERHEAD = 100
 
 /**
- * A request in a `$batch` request, for the entry at [index].
+ * A request in a `$batch` request, for the entry at [index]. The request itself is only built by
+ * [createRequest] when its batch is sent, so large bodies aren't all kept in memory at once.
+ *
+ * @param estimatedBodySize Size of the JSON-encoded request body.
  */
 private class PendingBatchRequest(
     val index: Int,
-    val request: GraphBatchSubRequest
+    url: String,
+    estimatedBodySize: Long,
+    val createRequest: (id: String) -> GraphBatchSubRequest
 ) {
-    val estimatedSize: Long =
-        (request.url.length + request.body.toString().length + BATCH_REQUEST_OVERHEAD).toLong()
+    val id: String = index.toString()
+    val estimatedSize: Long = url.length + estimatedBodySize + BATCH_REQUEST_OVERHEAD
 }
