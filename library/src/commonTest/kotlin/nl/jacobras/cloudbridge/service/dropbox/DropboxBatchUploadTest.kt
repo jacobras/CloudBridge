@@ -283,6 +283,104 @@ class DropboxBatchUploadTest {
     }
 
     @Test
+    fun `only sessions that failed with too_many_write_operations are committed again`() = runTest {
+        var finishAttempts = 0
+        val throttling = batchHandler(
+            failures = mapOf(
+                "/b.txt" to TOO_MANY_WRITES_ENTRY,
+                "/c.txt" to TOO_MANY_WRITES_PATH_ENTRY,
+                "/d.txt" to """{".tag":"failure","failure":{".tag":"path","path":{".tag":"conflict","conflict":{".tag":"file"}}}}"""
+            )
+        )
+        val handler = batchHandler()
+        val engine = MockEngine { request ->
+            if (request.endpoint == "finish_batch_v2" && finishAttempts++ == 0) {
+                throttling(request)
+            } else {
+                handler(request)
+            }
+        }
+        val service = service(engine)
+        val progress = mutableListOf<BatchUploadProgress>()
+
+        val results = service.uploadFiles(
+            entries = listOf("/a.txt", "/b.txt", "/c.txt", "/d.txt").map {
+                BatchBinaryUploadEntry.Create(it.asFilePath(), source = { bufferOf(3) })
+            },
+            onProgress = { progress += it }
+        )
+
+        assertThat(results[0]).isInstanceOf<BatchUploadResult.Success<BatchBinaryUploadEntry>>()
+        assertThat(results[1]).isInstanceOf<BatchUploadResult.Success<BatchBinaryUploadEntry>>()
+        assertThat(results[2]).isInstanceOf<BatchUploadResult.Success<BatchBinaryUploadEntry>>()
+        assertThat(results[3]).isInstanceOf<BatchUploadResult.Failure<BatchBinaryUploadEntry>>()
+            .prop(BatchUploadResult.Failure<BatchBinaryUploadEntry>::error)
+            .isInstanceOf<CloudBridgeException.ConflictException>()
+        assertThat(engine.committedPaths()).containsExactly(
+            listOf("/a.txt", "/b.txt", "/c.txt", "/d.txt"),
+            listOf("/b.txt", "/c.txt")
+        )
+        assertThat(progress.last().filesUploaded).isEqualTo(3)
+    }
+
+    @Test
+    fun `sessions stay rate limited after the configured retries with back-off`() = runTest {
+        val finishTimes = mutableListOf<Long>()
+        val handler = batchHandler(failures = mapOf("/b.txt" to TOO_MANY_WRITES_ENTRY))
+        val engine = MockEngine { request ->
+            if (request.endpoint == "finish_batch_v2") {
+                finishTimes += testScheduler.currentTime
+            }
+            handler(request)
+        }
+        val service = service(engine)
+
+        val results = service.uploadFiles(
+            listOf("/a.txt", "/b.txt").map {
+                BatchBinaryUploadEntry.Create(it.asFilePath(), source = { bufferOf(3) })
+            }
+        )
+
+        assertThat(results[0]).isInstanceOf<BatchUploadResult.Success<BatchBinaryUploadEntry>>()
+        assertThat(results[1]).isInstanceOf<BatchUploadResult.Failure<BatchBinaryUploadEntry>>()
+            .prop(BatchUploadResult.Failure<BatchBinaryUploadEntry>::error)
+            .isInstanceOf<CloudBridgeException.RateLimitException>()
+        // One attempt plus 3 retries, after 1, 2 and 4 seconds.
+        assertThat(finishTimes).containsExactly(0L, 1_000L, 3_000L, 7_000L)
+        assertThat(engine.committedPaths()).containsExactly(
+            listOf("/a.txt", "/b.txt"),
+            listOf("/b.txt"),
+            listOf("/b.txt"),
+            listOf("/b.txt")
+        )
+    }
+
+    @Test
+    fun `failing retry commit fails only the retried sessions`() = runTest {
+        var finishAttempts = 0
+        val handler = batchHandler(failures = mapOf("/b.txt" to TOO_MANY_WRITES_ENTRY))
+        val engine = MockEngine { request ->
+            if (request.endpoint == "finish_batch_v2" && finishAttempts++ > 0) {
+                respond(content = "Internal error", status = HttpStatusCode.InternalServerError)
+            } else {
+                handler(request)
+            }
+        }
+        val service = service(engine)
+
+        val results = service.uploadFiles(
+            listOf("/a.txt", "/b.txt").map {
+                BatchBinaryUploadEntry.Create(it.asFilePath(), source = { bufferOf(3) })
+            }
+        )
+
+        assertThat(results[0]).isInstanceOf<BatchUploadResult.Success<BatchBinaryUploadEntry>>()
+        assertThat(results[1]).isInstanceOf<BatchUploadResult.Failure<BatchBinaryUploadEntry>>()
+            .prop(BatchUploadResult.Failure<BatchBinaryUploadEntry>::error)
+            .isInstanceOf<CloudBridgeException.Unknown>()
+    }
+
+    @Test
     fun `failing commit fails all entries in it`() = runTest {
         val handler = batchHandler()
         val engine = MockEngine { request ->
@@ -413,8 +511,26 @@ class DropboxBatchUploadTest {
         }
     }
 
+    /**
+     * The commit paths of each `finish_batch_v2` request.
+     */
+    private suspend fun MockEngine.committedPaths(): List<List<String>> {
+        return requestHistory.filter { it.endpoint == "finish_batch_v2" }.map { request ->
+            Json.parseToJsonElement(request.bodyText()).jsonObject.getValue("entries").jsonArray.map {
+                it.jsonObject.getValue("commit").jsonObject.getValue("path").jsonPrimitive.content
+            }
+        }
+    }
+
     private val HttpRequestData.endpoint: String
         get() = url.encodedPath.substringAfterLast('/')
 
     private suspend fun HttpRequestData.bodyText(): String = body.toByteArray().decodeToString()
+
+    private companion object {
+        const val TOO_MANY_WRITES_ENTRY =
+            """{".tag":"failure","failure":{".tag":"too_many_write_operations"}}"""
+        const val TOO_MANY_WRITES_PATH_ENTRY =
+            """{".tag":"failure","failure":{".tag":"path","path":{".tag":"too_many_write_operations"}}}"""
+    }
 }

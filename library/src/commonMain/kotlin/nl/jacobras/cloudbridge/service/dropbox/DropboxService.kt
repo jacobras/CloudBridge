@@ -235,7 +235,7 @@ public class DropboxService internal constructor(
             }
 
             // Throttled entries keep their RateLimitException result if they can't be retried.
-            val backoff = moveBatchRetryBackoff(attempt++) ?: break
+            val backoff = batchRetryBackoff(attempt++) ?: break
             logger.log("${throttled.size} batch moves rate limited, retry $attempt in $backoff")
             rateLimiter?.pause(backoff)
             pending = throttled
@@ -244,10 +244,10 @@ public class DropboxService internal constructor(
     }
 
     /**
-     * The time to wait before moving rate-limited batch entries again, or `null` to give up on
+     * The time to wait before sending rate-limited batch entries again, or `null` to give up on
      * them. Dropbox gives no retry time for single entries, so this is only the back-off.
      */
-    private fun moveBatchRetryBackoff(attempt: Int): Duration? {
+    private fun batchRetryBackoff(attempt: Int): Duration? {
         val limiter = rateLimiter ?: return null
         if (attempt >= limiter.maxRetries) return null
         return 2.0.pow(attempt).seconds.takeIf { it <= limiter.maxRetryDelay }
@@ -482,33 +482,67 @@ public class DropboxService internal constructor(
         // Commit the uploaded sessions.
         val uploaded = entries.indices.filter { cursors[it] != null }
         for (group in uploaded.chunked(FINISH_BATCH_MAX_ENTRIES)) {
+            commitSessions(group, entries, cursors, results, progress)
+        }
+
+        return results.map { checkNotNull(it) }
+    }
+
+    /**
+     * Commits the upload sessions of the entries at [group] in one batch, then commits the
+     * sessions that failed with `too_many_write_operations` again in new batches, with back-off.
+     * Committed sessions aren't sent again. Writes the result of each entry to [results].
+     */
+    private suspend fun commitSessions(
+        group: List<Int>,
+        entries: List<BatchBinaryUploadEntry>,
+        cursors: Array<UploadSessionCursor?>,
+        results: Array<BatchUploadResult<BatchBinaryUploadEntry>?>,
+        progress: BatchProgressTracker
+    ) {
+        var pending = group
+        var attempt = 0
+        while (pending.isNotEmpty()) {
             val arg = UploadSessionFinishBatchArg(
-                entries = group.map { index ->
+                entries = pending.map { index ->
                     UploadSessionFinishArg(
                         cursor = checkNotNull(cursors[index]),
                         commit = entries[index].toCommitArg()
                     )
                 }
             )
-            try {
-                val response = tryCall(isWrite = true) {
+            val response = try {
+                tryCall(isWrite = true) {
                     api.uploadSessionFinishBatch(Json.encodeToString(arg))
                 }
-                group.forEachIndexed { position, index ->
-                    val result = response.entries.getOrNull(position).toBatchResult(entries[index])
-                    results[index] = result
-                    if (result is BatchUploadResult.Success) {
-                        progress.onFileUploaded(index)
-                    }
-                }
             } catch (e: CloudBridgeException) {
-                group.forEach { index ->
+                pending.forEach { index ->
                     results[index] = BatchUploadResult.Failure(entries[index], e)
                 }
+                return
             }
-        }
+            val throttled = mutableListOf<Int>()
+            pending.forEachIndexed { position, index ->
+                val resultEntry = response.entries.getOrNull(position)
+                val result = resultEntry.toBatchResult(entries[index])
+                results[index] = result
+                if (result is BatchUploadResult.Success) {
+                    progress.onFileUploaded(index)
+                }
+                if (resultEntry.isTooManyWriteOperations()) {
+                    throttled += index
+                }
+            }
+            if (throttled.isEmpty()) {
+                return
+            }
 
-        return results.map { checkNotNull(it) }
+            // Throttled entries keep their RateLimitException result if they can't be retried.
+            val backoff = batchRetryBackoff(attempt++) ?: return
+            logger.log("${throttled.size} batch commits rate limited, retry $attempt in $backoff")
+            rateLimiter?.pause(backoff)
+            pending = throttled
+        }
     }
 
     /**
@@ -616,9 +650,7 @@ public class DropboxService internal constructor(
         return when {
             tag == "path" && pathTag == "conflict" -> CloudBridgeException.ConflictException(itemId)
             tag == "path" && pathTag == "insufficient_space" -> CloudBridgeException.InsufficientSpaceException()
-            tag == "too_many_write_operations" || pathTag == "too_many_write_operations" -> {
-                CloudBridgeException.RateLimitException(retryAfter = null)
-            }
+            isFinishTooManyWriteOperations() -> CloudBridgeException.RateLimitException(retryAfter = null)
             else -> CloudBridgeException.Unknown(
                 IllegalStateException("Failed to commit '$itemId': $this")
             )
@@ -761,6 +793,20 @@ private fun RelocationBatchResultEntry?.toMoveResult(entry: BatchMoveEntry): Bat
 /**
  * Whether this entry failed because of too many concurrent writes, so it can be retried.
  */
+private fun FinishBatchResultEntry?.isTooManyWriteOperations(): Boolean {
+    return this?.tag == "failure" && failure.isFinishTooManyWriteOperations()
+}
+
+/**
+ * Whether this UploadSessionFinishError is `too_many_write_operations`, at the top level or as
+ * the WriteError of `path`.
+ */
+private fun JsonObject?.isFinishTooManyWriteOperations(): Boolean {
+    val pathError = this?.get("path") as? JsonObject
+    return this?.tag == "too_many_write_operations" ||
+            pathError?.tag == "too_many_write_operations"
+}
+
 private fun RelocationBatchResultEntry?.isTooManyWriteOperations(): Boolean {
     return this?.tag == "failure" && failure.isTooManyWriteOperations()
 }
