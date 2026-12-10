@@ -119,7 +119,7 @@ class DropboxBatchMoveTest {
     }
 
     @Test
-    fun `async job is first checked after 500 ms, then every 2 seconds`() = runTest {
+    fun `async job is first checked after 500 ms and then every 2 seconds`() = runTest {
         val checkTimes = mutableListOf<Long>()
         val engine = MockEngine { request ->
             when (request.url.encodedPath) {
@@ -144,14 +144,17 @@ class DropboxBatchMoveTest {
     @Test
     fun `failures are mapped per entry`() = runTest {
         val engine = MockEngine { request ->
-            val entries = request.moveEntries()
             respondJson(
-                """{".tag":"complete","entries":[""" +
-                        """{".tag":"failure","failure":{".tag":"relocation_error","relocation_error":{".tag":"to","to":{".tag":"conflict","conflict":{".tag":"file"}}}}},""" +
-                        """{".tag":"failure","failure":{".tag":"relocation_error","relocation_error":{".tag":"from_lookup","from_lookup":{".tag":"not_found"}}}},""" +
-                        """{".tag":"failure","failure":{".tag":"too_many_write_operations"}},""" +
-                        successJson(entries[3]) +
-                        "]}"
+                """{".tag":"complete","entries":[${
+                    request.moveEntries().joinToString(",") { entry ->
+                        when (entry.fromPath) {
+                            "id:0" -> """{".tag":"failure","failure":{".tag":"relocation_error","relocation_error":{".tag":"to","to":{".tag":"conflict","conflict":{".tag":"file"}}}}}"""
+                            "id:1" -> """{".tag":"failure","failure":{".tag":"relocation_error","relocation_error":{".tag":"from_lookup","from_lookup":{".tag":"not_found"}}}}"""
+                            "id:2" -> TOO_MANY_WRITES_JSON
+                            else -> successJson(entry)
+                        }
+                    }
+                }]}"""
             )
         }
         val service = service(engine)
@@ -170,6 +173,99 @@ class DropboxBatchMoveTest {
             .prop(BatchMoveResult.Failure::error)
             .isInstanceOf<CloudBridgeException.RateLimitException>()
         assertThat(results[3]).isInstanceOf<BatchMoveResult.Success>()
+    }
+
+    @Test
+    fun `only entries that failed with too_many_write_operations are moved again`() = runTest {
+        var batches = 0
+        val engine = MockEngine { request ->
+            batches++
+            respondJson(
+                """{".tag":"complete","entries":[${
+                    request.moveEntries().joinToString(",") { entry ->
+                        when {
+                            batches == 1 && entry.fromPath == "id:1" -> TOO_MANY_WRITES_JSON
+                            batches == 1 && entry.fromPath == "id:2" -> TOO_MANY_WRITES_RELOCATION_JSON
+                            batches == 1 && entry.fromPath == "id:3" -> NOT_FOUND_JSON
+                            else -> successJson(entry)
+                        }
+                    }
+                }]}"""
+            )
+        }
+        val service = service(engine)
+
+        val results = service.moveItems(
+            List(4) { BatchMoveEntry.File(CloudItemId("id:$it"), "/$it.txt".asFilePath()) }
+        )
+
+        assertThat(results.map { it.entry.id.value }).containsExactly("id:0", "id:1", "id:2", "id:3")
+        assertThat(results[0]).isInstanceOf<BatchMoveResult.Success>()
+        assertThat(results[1]).isInstanceOf<BatchMoveResult.Success>()
+        assertThat(results[2]).isInstanceOf<BatchMoveResult.Success>()
+        assertThat(results[3]).isInstanceOf<BatchMoveResult.Failure>()
+            .prop(BatchMoveResult.Failure::error)
+            .isInstanceOf<CloudBridgeException.NotFoundException>()
+        assertThat(engine.requestHistory.map { request -> request.moveEntries().map { it.fromPath } })
+            .containsExactly(listOf("id:0", "id:1", "id:2", "id:3"), listOf("id:1", "id:2"))
+    }
+
+    @Test
+    fun `entries stay rate limited after the configured retries with back-off`() = runTest {
+        val batchTimes = mutableListOf<Long>()
+        val engine = MockEngine { request ->
+            batchTimes += testScheduler.currentTime
+            respondJson(
+                """{".tag":"complete","entries":[${
+                    request.moveEntries().joinToString(",") { entry ->
+                        if (entry.fromPath == "id:1") TOO_MANY_WRITES_JSON else successJson(entry)
+                    }
+                }]}"""
+            )
+        }
+        val service = service(engine)
+
+        val results = service.moveItems(
+            List(2) { BatchMoveEntry.File(CloudItemId("id:$it"), "/$it.txt".asFilePath()) }
+        )
+
+        assertThat(results[0]).isInstanceOf<BatchMoveResult.Success>()
+        assertThat(results[1]).isInstanceOf<BatchMoveResult.Failure>()
+            .prop(BatchMoveResult.Failure::error)
+            .isInstanceOf<CloudBridgeException.RateLimitException>()
+        // One attempt plus 3 retries, after 1, 2 and 4 seconds.
+        assertThat(batchTimes).containsExactly(0L, 1_000L, 3_000L, 7_000L)
+        assertThat(engine.requestHistory.map { request -> request.moveEntries().map { it.fromPath } })
+            .containsExactly(listOf("id:0", "id:1"), listOf("id:1"), listOf("id:1"), listOf("id:1"))
+    }
+
+    @Test
+    fun `failing retry fails only the retried entries`() = runTest {
+        var batches = 0
+        val engine = MockEngine { request ->
+            batches++
+            if (batches > 1) {
+                respond(content = "", status = HttpStatusCode.InternalServerError)
+            } else {
+                respondJson(
+                    """{".tag":"complete","entries":[${
+                        request.moveEntries().joinToString(",") { entry ->
+                            if (entry.fromPath == "id:1") TOO_MANY_WRITES_JSON else successJson(entry)
+                        }
+                    }]}"""
+                )
+            }
+        }
+        val service = service(engine)
+
+        val results = service.moveItems(
+            List(2) { BatchMoveEntry.File(CloudItemId("id:$it"), "/$it.txt".asFilePath()) }
+        )
+
+        assertThat(results[0]).isInstanceOf<BatchMoveResult.Success>()
+        assertThat(results[1]).isInstanceOf<BatchMoveResult.Failure>()
+            .prop(BatchMoveResult.Failure::error)
+            .isInstanceOf<CloudBridgeException.Unknown>()
     }
 
     @Test
@@ -291,6 +387,9 @@ class DropboxBatchMoveTest {
         return json.jsonObject.getValue("entries").jsonArray.map { it.jsonObject }
     }
 
+    private val JsonObject.fromPath: String
+        get() = getValue("from_path").jsonPrimitive.content
+
     /**
      * A success entry for the file moved to the `to_path` of [entry].
      */
@@ -303,5 +402,13 @@ class DropboxBatchMoveTest {
             )
         }",""" +
                 """"path_display":"$path","size":1,"client_modified":"2025-10-11T16:13:38Z","rev":"rev1"}}"""
+    }
+
+    private companion object {
+        const val TOO_MANY_WRITES_JSON = """{".tag":"failure","failure":{".tag":"too_many_write_operations"}}"""
+        const val TOO_MANY_WRITES_RELOCATION_JSON =
+            """{".tag":"failure","failure":{".tag":"relocation_error","relocation_error":{".tag":"too_many_write_operations"}}}"""
+        const val NOT_FOUND_JSON =
+            """{".tag":"failure","failure":{".tag":"relocation_error","relocation_error":{".tag":"from_lookup","from_lookup":{".tag":"not_found"}}}}"""
     }
 }

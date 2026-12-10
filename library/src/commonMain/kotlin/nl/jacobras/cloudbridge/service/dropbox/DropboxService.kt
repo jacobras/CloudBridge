@@ -18,6 +18,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import nl.jacobras.cloudbridge.CloudBridge.logger
 import nl.jacobras.cloudbridge.CloudBridgeException
 import nl.jacobras.cloudbridge.auth.ClientInfo
 import nl.jacobras.cloudbridge.auth.CloudAccessToken
@@ -59,7 +60,9 @@ import nl.jacobras.cloudbridge.util.mapUnknownErrors
 import nl.jacobras.cloudbridge.util.reportChunkSent
 import nl.jacobras.cloudbridge.util.retryAfter
 import nl.jacobras.cloudbridge.util.transferTo
+import kotlin.math.pow
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -196,17 +199,58 @@ public class DropboxService internal constructor(
     override suspend fun moveItems(entries: List<BatchMoveEntry>): List<BatchMoveResult> {
         val results = ArrayList<BatchMoveResult>(entries.size)
         for (group in entries.chunked(MOVE_BATCH_MAX_ENTRIES)) {
-            val resultEntries = try {
-                moveBatch(group)
-            } catch (e: CloudBridgeException) {
-                group.forEach { results += BatchMoveResult.Failure(it, e) }
-                continue
-            }
-            group.forEachIndexed { position, entry ->
-                results += resultEntries.getOrNull(position).toMoveResult(entry)
-            }
+            results += moveGroup(group)
         }
         return results
+    }
+
+    /**
+     * Moves [group] in one batch, then moves the entries that failed with
+     * `too_many_write_operations` again in new batches, with back-off. Entries that were moved
+     * aren't sent again, as their original location may no longer exist.
+     *
+     * @return The results, in the same order as [group].
+     */
+    private suspend fun moveGroup(group: List<BatchMoveEntry>): List<BatchMoveResult> {
+        val results = arrayOfNulls<BatchMoveResult>(group.size)
+        var pending = group.indices.toList()
+        var attempt = 0
+        while (pending.isNotEmpty()) {
+            val resultEntries = try {
+                moveBatch(pending.map { group[it] })
+            } catch (e: CloudBridgeException) {
+                pending.forEach { results[it] = BatchMoveResult.Failure(group[it], e) }
+                break
+            }
+            val throttled = mutableListOf<Int>()
+            pending.forEachIndexed { position, index ->
+                val resultEntry = resultEntries.getOrNull(position)
+                results[index] = resultEntry.toMoveResult(group[index])
+                if (resultEntry.isTooManyWriteOperations()) {
+                    throttled += index
+                }
+            }
+            if (throttled.isEmpty()) {
+                break
+            }
+
+            // Throttled entries keep their RateLimitException result if they can't be retried.
+            val backoff = moveBatchRetryBackoff(attempt++) ?: break
+            logger.log("${throttled.size} batch moves rate limited, retry $attempt in $backoff")
+            rateLimiter?.pause(backoff)
+            pending = throttled
+        }
+        return results.map { checkNotNull(it) }
+    }
+
+    /**
+     * The time to wait before moving rate-limited batch entries again, or `null` to give up on
+     * them. Dropbox gives no retry time for single entries, so this is only the back-off.
+     */
+    private fun moveBatchRetryBackoff(attempt: Int): Duration? {
+        val limiter = rateLimiter ?: return null
+        if (attempt >= limiter.maxRetries) return null
+        return 2.0.pow(attempt).seconds.takeIf { it <= limiter.maxRetryDelay }
     }
 
     /**
@@ -715,11 +759,23 @@ private fun RelocationBatchResultEntry?.toMoveResult(entry: BatchMoveEntry): Bat
 }
 
 /**
+ * Whether this entry failed because of too many concurrent writes, so it can be retried.
+ */
+private fun RelocationBatchResultEntry?.isTooManyWriteOperations(): Boolean {
+    return this?.tag == "failure" && failure.isTooManyWriteOperations()
+}
+
+private fun JsonObject?.isTooManyWriteOperations(): Boolean {
+    val relocationError = this?.get("relocation_error") as? JsonObject
+    return this?.tag == "too_many_write_operations" ||
+            relocationError?.tag == "too_many_write_operations"
+}
+
+/**
  * Maps a RelocationBatchErrorEntry, see
  * https://www.dropbox.com/developers/documentation/http/documentation#files-move_batch-check
  */
 private fun JsonObject?.toRelocationException(itemId: String): CloudBridgeException {
-    val tag = this?.tag
     val relocationError = this?.get("relocation_error") as? JsonObject
     val relocationTag = relocationError?.tag
     val detailTag = (relocationTag?.let { relocationError[it] } as? JsonObject)?.tag
@@ -733,9 +789,7 @@ private fun JsonObject?.toRelocationException(itemId: String): CloudBridgeExcept
         relocationTag == "to" && detailTag == "insufficient_space" -> {
             CloudBridgeException.InsufficientSpaceException()
         }
-        tag == "too_many_write_operations" || relocationTag == "too_many_write_operations" -> {
-            CloudBridgeException.RateLimitException(retryAfter = null)
-        }
+        isTooManyWriteOperations() -> CloudBridgeException.RateLimitException(retryAfter = null)
         else -> CloudBridgeException.Unknown(
             IllegalStateException("Failed to move '$itemId': $this")
         )
