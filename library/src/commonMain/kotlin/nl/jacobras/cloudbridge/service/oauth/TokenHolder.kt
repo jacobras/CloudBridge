@@ -11,6 +11,7 @@ import nl.jacobras.cloudbridge.auth.PREEMPTIVE_REFRESH_PERIOD
 import nl.jacobras.cloudbridge.auth.TokenRefreshEndpoint
 import nl.jacobras.cloudbridge.auth.TokenRefresher
 import nl.jacobras.cloudbridge.auth.isExpiringSoon
+import nl.jacobras.cloudbridge.util.isFatal
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Clock
@@ -93,8 +94,12 @@ internal class TokenHolder(
             logger.log("Refreshing access token cancelled: $e")
             throw e
         } catch (e: Throwable) {
-            logger.warn("Failed to refresh access token", e)
-            throw CloudBridgeException.Unknown(e)
+            throw if (e.isFatal()) {
+                e
+            } else {
+                logger.warn("Failed to refresh access token", e)
+                CloudBridgeException.Unknown(e)
+            }
         }
     }
 }

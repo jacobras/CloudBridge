@@ -34,7 +34,7 @@ public abstract class OAuthCloudService internal constructor(
     internal val clientInfo: ClientInfo,
     startToken: CloudAccessToken?,
     private val httpClientOverride: HttpClient?,
-    rateLimiter: RateLimiter?,
+    internal val rateLimiter: RateLimiter?,
     tokenRefresher: TokenRefresher?,
     onTokenRefreshed: ((CloudAccessToken) -> Unit)?,
     clock: Clock

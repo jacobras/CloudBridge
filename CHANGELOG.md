@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-09
+
+### Added
+
+- Batch upload support for Dropbox and OneDrive: `BatchTextUploadCloudService` and
+  `BatchBinaryUploadCloudService`.
+  See [Batch uploads](https://jacobras.github.io/CloudBridge/api/Files/#batch-uploads)
+  ([#140](https://github.com/jacobras/CloudBridge/pull/140)).
+- Batch move support for Dropbox and OneDrive: `BatchMoveCloudService`.
+  See [Batch moves](https://jacobras.github.io/CloudBridge/api/Files/#batch-moves)
+  ([#140](https://github.com/jacobras/CloudBridge/pull/140)).
+
+### Fixed
+
+- Dropbox could fail on non-ASCII characters being used in request headers.
+
 ## [0.15.0] - 2026-11-27
 
 ### Changed
@@ -205,6 +221,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and downloading file content.
 
 [Unreleased]: https://github.com/jacobras/CloudBridge/compare/0.15.0...HEAD
+[0.16.0]: https://github.com/jacobras/CloudBridge/releases/tag/0.16.0
 [0.15.0]: https://github.com/jacobras/CloudBridge/releases/tag/0.15.0
 [0.14.0]: https://github.com/jacobras/CloudBridge/releases/tag/0.14.0
 [0.13.0]: https://github.com/jacobras/CloudBridge/releases/tag/0.13.0

@@ -2,6 +2,7 @@ package nl.jacobras.cloudbridge.demo.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import co.touchlab.kermit.Logger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -13,6 +14,10 @@ import kotlinx.io.buffered
 import kotlinx.io.readByteArray
 import nl.jacobras.cloudbridge.CloudBridgeException
 import nl.jacobras.cloudbridge.CloudService
+import nl.jacobras.cloudbridge.batch.BatchBinaryUploadCloudService
+import nl.jacobras.cloudbridge.batch.BatchBinaryUploadEntry
+import nl.jacobras.cloudbridge.batch.BatchUploadProgress
+import nl.jacobras.cloudbridge.batch.BatchUploadResult
 import nl.jacobras.cloudbridge.delta.DeltaCloudService
 import nl.jacobras.cloudbridge.delta.DeltaCursor
 import nl.jacobras.cloudbridge.delta.DeltaResult
@@ -184,7 +189,9 @@ internal class ServiceViewModel(
     }
 
     /**
-     * Uploads [files] concurrently into the current folder, each in its own coroutine.
+     * Uploads [files] into the current folder: multiple files in a binary batch if the service
+     * supports it, otherwise concurrently, each in its own coroutine. Text files go through the
+     * binary batch too, as their extension doesn't establish their encoding.
      */
     fun uploadFiles(files: List<LocalFile>) {
         if (files.isEmpty() || uploadProgress.value != null) return
@@ -199,6 +206,63 @@ internal class ServiceViewModel(
         }
         error.update { "" }
 
+        // A single file goes through the regular upload, which needs fewer requests.
+        val batchService = service as? BatchBinaryUploadCloudService
+        if (files.size > 1 && batchService != null) {
+            Logger.i { "Uploading ${files.size} files in a batch" }
+            uploadBatch(batchService, files, targetFolder)
+        } else {
+            Logger.i { "Uploading ${files.size} file(s) individually" }
+            uploadConcurrently(files, targetFolder)
+        }
+    }
+
+    private fun showFailures(files: List<LocalFile>, results: List<BatchUploadResult<*>>) {
+        val failures = results.mapIndexedNotNull { index, result ->
+            (result as? BatchUploadResult.Failure)?.let { "${files[index].name}: ${it.error}" }
+        }
+        if (failures.isNotEmpty()) {
+            error.update { failures.joinToString(separator = "\n") }
+        }
+    }
+
+    private fun uploadBatch(
+        batchService: BatchBinaryUploadCloudService,
+        files: List<LocalFile>,
+        targetFolder: FolderPath
+    ) = viewModelScope.launch {
+        try {
+            val results = batchService.uploadFiles(
+                entries = files.map { file ->
+                    BatchBinaryUploadEntry.Create(
+                        path = "${targetFolder.toString().trimEnd('/')}/${file.name}".asFilePath(),
+                        source = { file.open().buffered() },
+                        sizeInBytes = file.sizeInBytes
+                    )
+                },
+                onProgress = ::onBatchProgress
+            )
+            showFailures(files, results)
+        } finally {
+            uploadProgress.update { null }
+            refresh(clearError = false)
+        }
+    }
+
+    private fun onBatchProgress(batchProgress: BatchUploadProgress) {
+        uploadProgress.update { progress ->
+            val index = batchProgress.entryIndex
+            progress?.copy(
+                bytesSentPerFile = progress.bytesSentPerFile.toMutableList()
+                    .also { it[index] = batchProgress.entryBytesSent },
+                totalBytesPerFile = progress.totalBytesPerFile.toMutableList()
+                    .also { it[index] = batchProgress.entryTotalBytes ?: it[index] },
+                filesDone = batchProgress.filesUploaded
+            )
+        }
+    }
+
+    private fun uploadConcurrently(files: List<LocalFile>, targetFolder: FolderPath) {
         val jobs = files.mapIndexed { index, file ->
             viewModelScope.launch {
                 try {

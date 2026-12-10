@@ -7,6 +7,7 @@ import nl.jacobras.cloudbridge.CloudBridge.logger
 import nl.jacobras.cloudbridge.CloudBridgeException
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.oauth.TokenHolder
+import nl.jacobras.cloudbridge.util.isFatal
 import kotlin.math.pow
 import kotlin.random.Random
 import kotlin.time.Duration
@@ -109,7 +110,7 @@ internal class CallDispatcher(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            throw CloudBridgeException.Unknown(e)
+            throw if (e.isFatal()) e else CloudBridgeException.Unknown(e)
         }
     }
 }
