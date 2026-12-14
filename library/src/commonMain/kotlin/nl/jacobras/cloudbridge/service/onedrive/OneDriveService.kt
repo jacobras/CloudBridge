@@ -23,6 +23,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
+import nl.jacobras.cloudbridge.CloudBridge.logger
 import nl.jacobras.cloudbridge.CloudBridgeException
 import nl.jacobras.cloudbridge.auth.ClientInfo
 import nl.jacobras.cloudbridge.auth.CloudAccessToken
@@ -486,9 +487,11 @@ public class OneDriveService internal constructor(
     }
 
     /**
-     * Sends [requests] in `$batch` requests and sends rate-limited requests again in new batches.
-     * Calls [onResponse] for every request that got a response other than 429 (or no response at
-     * all), and [onFailure] for requests of which the batch failed or that stayed rate-limited.
+     * Sends [requests] in `$batch` requests. Sends rate-limited requests again in new batches, and
+     * unauthorized requests once more after refreshing the token, as [tryCall] only sees the
+     * batch request itself succeed. Calls [onResponse] for every request that got a final response
+     * (or no response at all), and [onFailure] for requests of which the batch failed, that stayed
+     * rate-limited, or of which the token couldn't be refreshed.
      */
     private suspend fun runGraphBatches(
         requests: List<PendingBatchRequest>,
@@ -496,47 +499,121 @@ public class OneDriveService internal constructor(
         onFailure: (index: Int, error: CloudBridgeException) -> Unit
     ) {
         var pending = requests
-        var attempt = 0
+        var rateLimitAttempt = 0
+        var refreshedAfterUnauthorized = false
         while (pending.isNotEmpty()) {
-            val rateLimited = mutableListOf<Pair<PendingBatchRequest, Duration?>>()
-            for (batch in pending.toBatches()) {
-                val responses = try {
-                    sendBatch(GraphBatchRequest(batch.map { it.createRequest(it.id) })).responses.associateBy { it.id }
-                } catch (e: CloudBridgeException) {
-                    batch.forEach { onFailure(it.index, e) }
-                    continue
-                }
-                for (request in batch) {
-                    val response = responses[request.id]
-                    if (response?.status == HttpStatusCode.TooManyRequests.value) {
-                        rateLimited += request to response.retryAfter()
-                    } else {
-                        onResponse(request.index, response)
-                    }
-                }
+            val round = sendGraphBatches(
+                requests = pending,
+                retryUnauthorized = !refreshedAfterUnauthorized,
+                onResponse = onResponse,
+                onFailure = onFailure
+            )
+            val unauthorizedToRetry = if (round.unauthorized.isEmpty()) {
+                emptyList()
+            } else {
+                refreshedAfterUnauthorized = true
+                refreshForUnauthorized(round, onResponse, onFailure)
             }
-            if (rateLimited.isEmpty()) {
-                break
+            val rateLimitedToRetry = if (round.rateLimited.isEmpty()) {
+                emptyList()
+            } else {
+                backOffRateLimited(round.rateLimited, rateLimitAttempt++, onFailure)
             }
-
-            // Requests that asked to wait longer than allowed fail on their own, so they don't
-            // make the requests that can still be retried fail too.
-            val backoff = batchRetryBackoff(attempt++)
-            val maxRetryDelay = rateLimiter?.maxRetryDelay ?: Duration.ZERO
-            val (retryable, exceeded) = rateLimited.partition { (_, retryAfter) ->
-                backoff != null && maxOf(retryAfter ?: Duration.ZERO, backoff) <= maxRetryDelay
-            }
-            exceeded.forEach { (request, retryAfter) ->
-                onFailure(request.index, CloudBridgeException.RateLimitException(retryAfter))
-            }
-            if (retryable.isEmpty()) {
-                break
-            }
-
-            val retryAfter = retryable.mapNotNull { it.second }.maxOrNull() ?: Duration.ZERO
-            rateLimiter?.pause(maxOf(retryAfter, checkNotNull(backoff)))
-            pending = retryable.map { it.first }
+            pending = unauthorizedToRetry + rateLimitedToRetry
         }
+    }
+
+    /**
+     * Sends [requests] once, in as many `$batch` requests as needed. Requests that were rate
+     * limited, or unauthorized if [retryUnauthorized], are collected in the result to be retried;
+     * the others go to [onResponse] or [onFailure].
+     */
+    private suspend fun sendGraphBatches(
+        requests: List<PendingBatchRequest>,
+        retryUnauthorized: Boolean,
+        onResponse: suspend (index: Int, response: GraphBatchSubResponse?) -> Unit,
+        onFailure: (index: Int, error: CloudBridgeException) -> Unit
+    ): GraphBatchRound {
+        val round = GraphBatchRound()
+        for (batch in requests.toBatches()) {
+            val usedToken = currentToken
+            val responses = try {
+                sendBatch(GraphBatchRequest(batch.map { it.createRequest(it.id) })).responses.associateBy { it.id }
+            } catch (e: CloudBridgeException) {
+                batch.forEach { onFailure(it.index, e) }
+                continue
+            }
+            for (request in batch) {
+                val response = responses[request.id]
+                when {
+                    response?.status == HttpStatusCode.TooManyRequests.value -> {
+                        round.rateLimited += request to response.retryAfter()
+                    }
+                    response?.status == HttpStatusCode.Unauthorized.value &&
+                            retryUnauthorized && usedToken != null -> {
+                        round.unauthorized += request to response
+                        round.unauthorizedToken = round.unauthorizedToken ?: usedToken
+                    }
+                    else -> onResponse(request.index, response)
+                }
+            }
+        }
+        return round
+    }
+
+    /**
+     * Refreshes the token for the unauthorized requests of [round].
+     *
+     * @return The requests to send again, or none if the token couldn't be refreshed, in which
+     * case their 401 response or the refresh error is reported instead.
+     */
+    private suspend fun refreshForUnauthorized(
+        round: GraphBatchRound,
+        onResponse: suspend (index: Int, response: GraphBatchSubResponse?) -> Unit,
+        onFailure: (index: Int, error: CloudBridgeException) -> Unit
+    ): List<PendingBatchRequest> {
+        val refreshed = try {
+            refreshAfterUnauthorized(checkNotNull(round.unauthorizedToken))
+        } catch (e: CloudBridgeException) {
+            round.unauthorized.forEach { (request, _) -> onFailure(request.index, e) }
+            return emptyList()
+        }
+        if (!refreshed) {
+            logger.warn("${round.unauthorized.size} batch requests unauthorized and token can't be refreshed", null)
+            round.unauthorized.forEach { (request, response) -> onResponse(request.index, response) }
+            return emptyList()
+        }
+        logger.log("Token refreshed after ${round.unauthorized.size} unauthorized batch requests, retrying them")
+        return round.unauthorized.map { it.first }
+    }
+
+    /**
+     * Waits before rate-limited requests are sent again. Requests that asked to wait longer than
+     * allowed, or that were retried too often, fail on their own, so they don't make the requests
+     * that can still be retried fail too.
+     *
+     * @return The requests to send again.
+     */
+    private suspend fun backOffRateLimited(
+        rateLimited: List<Pair<PendingBatchRequest, Duration?>>,
+        attempt: Int,
+        onFailure: (index: Int, error: CloudBridgeException) -> Unit
+    ): List<PendingBatchRequest> {
+        val backoff = batchRetryBackoff(attempt)
+        val maxRetryDelay = rateLimiter?.maxRetryDelay ?: Duration.ZERO
+        val (retryable, exceeded) = rateLimited.partition { (_, retryAfter) ->
+            backoff != null && maxOf(retryAfter ?: Duration.ZERO, backoff) <= maxRetryDelay
+        }
+        exceeded.forEach { (request, retryAfter) ->
+            onFailure(request.index, CloudBridgeException.RateLimitException(retryAfter))
+        }
+        if (retryable.isEmpty()) {
+            return emptyList()
+        }
+
+        val retryAfter = retryable.mapNotNull { it.second }.maxOrNull() ?: Duration.ZERO
+        rateLimiter?.pause(maxOf(retryAfter, checkNotNull(backoff)))
+        return retryable.map { it.first }
     }
 
     private suspend fun sendBatch(request: GraphBatchRequest): GraphBatchResponse {
@@ -899,6 +976,19 @@ private const val BATCH_MAX_BYTES = 3_500_000L
  * Estimate of the JSON around a single request in a batch, apart from its URL and body.
  */
 private const val BATCH_REQUEST_OVERHEAD = 100
+
+/**
+ * The requests of one round of [OneDriveService.runGraphBatches] that can be resent.
+ */
+private class GraphBatchRound {
+    val rateLimited = mutableListOf<Pair<PendingBatchRequest, Duration?>>()
+    val unauthorized = mutableListOf<Pair<PendingBatchRequest, GraphBatchSubResponse>>()
+
+    /**
+     * The token of the first batch of which a request was unauthorized.
+     */
+    var unauthorizedToken: CloudAccessToken? = null
+}
 
 /**
  * A request in a `$batch` request, for the entry at [index]. The request itself is only built by

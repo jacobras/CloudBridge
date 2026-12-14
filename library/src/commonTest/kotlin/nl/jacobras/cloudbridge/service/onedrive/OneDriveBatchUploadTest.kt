@@ -27,6 +27,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.testTimeSource
+import kotlinx.io.IOException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -34,6 +35,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import nl.jacobras.cloudbridge.CloudBridgeException
 import nl.jacobras.cloudbridge.auth.CloudAccessToken
+import nl.jacobras.cloudbridge.auth.TokenRefreshEndpoint
+import nl.jacobras.cloudbridge.auth.TokenRefresher
 import nl.jacobras.cloudbridge.batch.BatchTextUploadEntry
 import nl.jacobras.cloudbridge.batch.BatchUploadProgress
 import nl.jacobras.cloudbridge.batch.BatchUploadResult
@@ -46,6 +49,7 @@ import nl.jacobras.cloudbridge.util.testClientInfo
 import kotlin.io.encoding.Base64
 import kotlin.random.Random
 import kotlin.test.Test
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -240,6 +244,78 @@ class OneDriveBatchUploadTest {
     }
 
     @Test
+    fun `unauthorized requests are sent again once after refreshing the token`() = runTest {
+        val refreshed = mutableListOf<CloudAccessToken>()
+        val engine = MockEngine { request ->
+            val token = request.headers[HttpHeaders.Authorization]
+            respondToBatch(request, isUnauthorized = { id -> token == "Bearer old" && id == "1" })
+        }
+        val service = service(engine, refresh = { CloudAccessToken("new") }, onTokenRefreshed = { refreshed += it })
+
+        val results = service.uploadTextFiles(
+            listOf("/a.txt", "/b.txt", "/c.txt").map { BatchTextUploadEntry.Create(it.asFilePath(), "x") }
+        )
+
+        assertThat(results).each { it.isInstanceOf<BatchUploadResult.Success<BatchTextUploadEntry>>() }
+        assertThat(refreshed).containsExactly(CloudAccessToken("new"))
+        assertThat(engine.requestHistory.map { it.headers[HttpHeaders.Authorization] })
+            .containsExactly("Bearer old", "Bearer new")
+        assertThat(engine.requestHistory.map {
+            it.subRequests().map { r -> r["id"]!!.jsonPrimitive.content }
+        }).containsExactly(listOf("0", "1", "2"), listOf("1"))
+    }
+
+    @Test
+    fun `requests that stay unauthorized after refreshing fail without refreshing again`() = runTest {
+        var refreshes = 0
+        val engine = MockEngine { request -> respondToBatch(request, isUnauthorized = { it == "1" }) }
+        val service = service(engine, refresh = { CloudAccessToken("new${++refreshes}") })
+
+        val results = service.uploadTextFiles(
+            listOf("/a.txt", "/b.txt").map { BatchTextUploadEntry.Create(it.asFilePath(), "x") }
+        )
+
+        assertThat(results[0]).isInstanceOf<BatchUploadResult.Success<BatchTextUploadEntry>>()
+        assertThat(results[1]).isInstanceOf<BatchUploadResult.Failure<BatchTextUploadEntry>>()
+            .prop(BatchUploadResult.Failure<BatchTextUploadEntry>::error)
+            .isInstanceOf<CloudBridgeException.NotAuthenticatedException>()
+        assertThat(refreshes).isEqualTo(1)
+        assertThat(engine.requestHistory.size).isEqualTo(2)
+    }
+
+    @Test
+    fun `unauthorized requests fail when the token can't be refreshed`() = runTest {
+        val engine = MockEngine { request -> respondToBatch(request, isUnauthorized = { it == "1" }) }
+        val service = service(engine, refresh = { null })
+
+        val results = service.uploadTextFiles(
+            listOf("/a.txt", "/b.txt").map { BatchTextUploadEntry.Create(it.asFilePath(), "x") }
+        )
+
+        assertThat(results[0]).isInstanceOf<BatchUploadResult.Success<BatchTextUploadEntry>>()
+        assertThat(results[1]).isInstanceOf<BatchUploadResult.Failure<BatchTextUploadEntry>>()
+            .prop(BatchUploadResult.Failure<BatchTextUploadEntry>::error)
+            .isInstanceOf<CloudBridgeException.NotAuthenticatedException>()
+        assertThat(engine.requestHistory.size).isEqualTo(1)
+    }
+
+    @Test
+    fun `unauthorized requests fail with the refresh error when refreshing fails`() = runTest {
+        val engine = MockEngine { request -> respondToBatch(request, isUnauthorized = { it == "1" }) }
+        val service = service(engine, refresh = { throw CloudBridgeException.ConnectionException(IOException("Offline")) })
+
+        val results = service.uploadTextFiles(
+            listOf("/a.txt", "/b.txt").map { BatchTextUploadEntry.Create(it.asFilePath(), "x") }
+        )
+
+        assertThat(results[0]).isInstanceOf<BatchUploadResult.Success<BatchTextUploadEntry>>()
+        assertThat(results[1]).isInstanceOf<BatchUploadResult.Failure<BatchTextUploadEntry>>()
+            .prop(BatchUploadResult.Failure<BatchTextUploadEntry>::error)
+            .isInstanceOf<CloudBridgeException.ConnectionException>()
+        assertThat(engine.requestHistory.size).isEqualTo(1)
+    }
+
+    @Test
     fun `request asking to wait too long fails alone while others are retried`() = runTest {
         var batchCount = 0
         val engine = MockEngine { request ->
@@ -363,18 +439,48 @@ class OneDriveBatchUploadTest {
     )
 
     /**
-     * Responds with a created item for each sub-request, or 429 if [isRateLimited].
+     * Service with the token `old`, which [refresh] replaces.
+     */
+    private fun TestScope.service(
+        engine: MockEngine,
+        refresh: suspend () -> CloudAccessToken?,
+        onTokenRefreshed: ((CloudAccessToken) -> Unit)? = null
+    ) = OneDriveService(
+        clientInfo = testClientInfo,
+        token = CloudAccessToken("old"),
+        httpClientOverride = HttpClient(engine) { applyDefaults() },
+        rateLimiter = RateLimiter(
+            maxConcurrent = 5,
+            maxRatePerSecond = Double.POSITIVE_INFINITY,
+            timeSource = testTimeSource
+        ),
+        tokenRefresher = object : TokenRefresher {
+            override suspend fun refresh(
+                outdated: CloudAccessToken,
+                endpoint: TokenRefreshEndpoint,
+                clock: Clock
+            ): CloudAccessToken? = refresh()
+        },
+        onTokenRefreshed = onTokenRefreshed
+    )
+
+    /**
+     * Responds with a created item for each sub-request, or 429 if [isRateLimited], or 401 if
+     * [isUnauthorized].
      */
     private suspend fun MockRequestHandleScope.respondToBatch(
         request: HttpRequestData,
         parentPath: String = ROOT_PATH,
         retryAfterSeconds: (id: String) -> Int = { 1 },
+        isUnauthorized: (id: String) -> Boolean = { false },
         isRateLimited: (id: String) -> Boolean = { false }
     ): HttpResponseData {
         // Respond in reverse order, as Graph doesn't guarantee the order.
         val responses = request.subRequests().reversed().map {
             val id = it["id"]!!.jsonPrimitive.content
-            if (isRateLimited(id)) {
+            if (isUnauthorized(id)) {
+                """{"id":"$id","status":401,"body":{"error":{"code":"InvalidAuthenticationToken"}}}"""
+            } else if (isRateLimited(id)) {
                 val retryAfter = retryAfterSeconds(id)
                 """{"id":"$id","status":429,"headers":{"Retry-After":"$retryAfter"},"body":{"error":{"code":"activityLimitReached"}}}"""
             } else {

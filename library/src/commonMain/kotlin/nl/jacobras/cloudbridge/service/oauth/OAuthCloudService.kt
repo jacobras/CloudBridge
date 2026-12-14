@@ -150,6 +150,26 @@ public abstract class OAuthCloudService internal constructor(
         return tokenHolder.token != null
     }
 
+    /**
+     * The token that's currently used for requests.
+     */
+    internal val currentToken: CloudAccessToken?
+        get() = tokenHolder.token
+
+    /**
+     * Refreshes the token after a request made with [usedToken] was rejected as unauthorized, for
+     * failures inside a response that [tryCall] sees as successful, such as 401 sub-responses of a
+     * `$batch` request, where retrying the whole call would resend the sub-requests that already
+     * succeeded.
+     *
+     * @return `true` if a new token is available (refreshed by this or a concurrent call),
+     * `false` if it can't be refreshed.
+     * @throws CloudBridgeException if refreshing failed.
+     */
+    internal suspend fun refreshAfterUnauthorized(usedToken: CloudAccessToken): Boolean {
+        return tokenHolder.refresh(usedToken)
+    }
+
     private fun getAuthHeader(): String? {
         val token = tokenHolder.token ?: return null
         return "Bearer ${token.accessToken}"
