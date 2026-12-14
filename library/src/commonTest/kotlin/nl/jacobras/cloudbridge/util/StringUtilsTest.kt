@@ -1,6 +1,7 @@
 package nl.jacobras.cloudbridge.util
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import kotlinx.io.Buffer
 import kotlinx.io.writeString
@@ -18,11 +19,19 @@ class StringUtilsTest {
     }
 
     @Test
-    fun `utf8Size with lone surrogates of 1 byte matches the size written by writeString`() {
-        val strings = listOf("abc", "😀", "a\uD800b", "\uDC00", "x\uD83D", "€\uDC00\uD800😀")
-        for (string in strings) {
+    fun `utf8Size with lone surrogates matches the size written by writeString`() {
+        for (string in LONE_SURROGATE_STRINGS) {
             val written = Buffer().apply { writeString(string) }.size
-            assertThat(string.utf8Size(loneSurrogateSize = 1)).isEqualTo(written)
+            assertThat(string.utf8Size()).isEqualTo(written)
+        }
+    }
+
+    @Test
+    fun `encodeUtf8 replaces lone surrogates by a question mark`() {
+        assertThat(LONE_SURROGATE_STRINGS.map { it.encodeUtf8().decodeToString() })
+            .containsExactly("abc", "😀", "a?b", "?", "x?", "€??😀")
+        for (string in LONE_SURROGATE_STRINGS) {
+            assertThat(string.encodeUtf8().size.toLong()).isEqualTo(string.utf8Size())
         }
     }
 
@@ -33,3 +42,5 @@ class StringUtilsTest {
         }
     }
 }
+
+private val LONE_SURROGATE_STRINGS = listOf("abc", "😀", "a\uD800b", "\uDC00", "x\uD83D", "€\uDC00\uD800😀")

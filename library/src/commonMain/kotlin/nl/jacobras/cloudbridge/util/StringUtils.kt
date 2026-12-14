@@ -1,5 +1,9 @@
 package nl.jacobras.cloudbridge.util
 
+import kotlinx.io.Buffer
+import kotlinx.io.readByteArray
+import kotlinx.io.writeString
+
 internal fun String.ensurePrefix(prefix: String): String {
     return if (startsWith(prefix)) {
         this
@@ -9,12 +13,16 @@ internal fun String.ensurePrefix(prefix: String): String {
 }
 
 /**
- * Number of bytes of this string encoded as UTF-8, without encoding it.
- *
- * @param loneSurrogateSize The size of the replacement of a lone surrogate: by default the 3 bytes
- * of U+FFFD, or 1 for the `?` that kotlinx-io's `writeString` writes on every platform.
+ * This string encoded as UTF-8 by kotlinx-io, which replaces a lone surrogate by `?` on every
+ * platform (unlike [encodeToByteArray]), so its size can be computed with [utf8Size].
  */
-internal fun String.utf8Size(loneSurrogateSize: Int = 3): Long {
+internal fun String.encodeUtf8(): ByteArray = Buffer().apply { writeString(this@encodeUtf8) }.readByteArray()
+
+/**
+ * Number of bytes of this string encoded as UTF-8 by [encodeUtf8] or kotlinx-io's `writeString`,
+ * without encoding it. A lone surrogate counts as the 1 byte of its `?` replacement.
+ */
+internal fun String.utf8Size(): Long {
     var size = 0L
     var i = 0
     while (i < length) {
@@ -26,7 +34,7 @@ internal fun String.utf8Size(loneSurrogateSize: Int = 3): Long {
                 i++
                 4
             }
-            c.isSurrogate() -> loneSurrogateSize
+            c.isSurrogate() -> 1
             else -> 3
         }
         i++

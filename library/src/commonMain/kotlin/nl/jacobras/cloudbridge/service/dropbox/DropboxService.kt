@@ -738,7 +738,7 @@ public class DropboxService internal constructor(
 
 private fun BatchTextUploadEntry.toBinaryEntry(): BatchBinaryUploadEntry {
     val source = suspend { Buffer().apply { writeString(content) } }
-    val sizeInBytes = content.utf8Size(loneSurrogateSize = 1)
+    val sizeInBytes = content.utf8Size()
     return when (this) {
         is BatchTextUploadEntry.Create -> BatchBinaryUploadEntry.Create(
             path = path,

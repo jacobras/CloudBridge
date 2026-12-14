@@ -62,6 +62,7 @@ import nl.jacobras.cloudbridge.util.parseRetryAfterHeader
 import nl.jacobras.cloudbridge.util.reportChunkSent
 import nl.jacobras.cloudbridge.util.retryAfter
 import nl.jacobras.cloudbridge.util.transferTo
+import nl.jacobras.cloudbridge.util.encodeUtf8
 import nl.jacobras.cloudbridge.util.utf8Size
 import kotlin.io.encoding.Base64
 import kotlin.time.Clock
@@ -568,7 +569,7 @@ public class OneDriveService internal constructor(
                 method = "PUT",
                 url = url,
                 headers = mapOf(HttpHeaders.ContentType to "text/plain"),
-                body = JsonPrimitive(Base64.encode(content.encodeToByteArray()))
+                body = JsonPrimitive(Base64.encode(content.encodeUtf8()))
             )
         }
     }

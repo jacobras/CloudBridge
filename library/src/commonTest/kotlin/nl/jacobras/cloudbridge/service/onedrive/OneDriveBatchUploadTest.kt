@@ -104,6 +104,23 @@ class OneDriveBatchUploadTest {
     }
 
     @Test
+    fun `lone surrogate is sent as a question mark and counted as 1 byte`() = runTest {
+        val engine = MockEngine { request -> respondToBatch(request) }
+        val service = service(engine)
+        val progress = mutableListOf<BatchUploadProgress>()
+
+        service.uploadTextFiles(
+            entries = listOf(BatchTextUploadEntry.Create("/a.txt".asFilePath(), "a\uD800é")),
+            onProgress = { progress += it }
+        )
+
+        val body = engine.requestHistory.single().subRequests().single()["body"]!!.jsonPrimitive.content
+        assertThat(Base64.decode(body).decodeToString()).isEqualTo("a?é")
+        assertThat(progress.single().batchTotalBytes).isEqualTo(4L)
+        assertThat(progress.single().batchBytesSent).isEqualTo(4L)
+    }
+
+    @Test
     fun `update resolves the path of the updated file`() = runTest {
         val engine = MockEngine { request ->
             if (request.method == HttpMethod.Get) {
