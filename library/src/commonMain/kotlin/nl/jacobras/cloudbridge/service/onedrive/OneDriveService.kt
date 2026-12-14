@@ -54,6 +54,7 @@ import nl.jacobras.cloudbridge.model.asFilePath
 import nl.jacobras.cloudbridge.model.asFolderPath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.oauth.OAuthCloudService
+import nl.jacobras.cloudbridge.service.rateLimitBackoff
 import nl.jacobras.cloudbridge.util.BatchProgressTracker
 import nl.jacobras.cloudbridge.util.base64Length
 import nl.jacobras.cloudbridge.util.forEachChunk
@@ -64,10 +65,8 @@ import nl.jacobras.cloudbridge.util.retryAfter
 import nl.jacobras.cloudbridge.util.transferTo
 import nl.jacobras.cloudbridge.util.utf8Size
 import kotlin.io.encoding.Base64
-import kotlin.math.pow
 import kotlin.time.Clock
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 public class OneDriveService internal constructor(
@@ -433,7 +432,12 @@ public class OneDriveService internal constructor(
         parentId: String
     ): PendingBatchRequest {
         val url = "/me/drive/items/${id.value.encodeURLPathPart()}"
-        val body = json.encodeToJsonElement(MoveArg(name = newName, parent = MoveParentReference(parentId)))
+        val body = json.encodeToJsonElement(
+            MoveArg(
+                name = newName,
+                parent = MoveParentReference(parentId)
+            )
+        )
         return PendingBatchRequest(index, url, body.toString().length.toLong()) { requestId ->
             GraphBatchSubRequest(
                 id = requestId,
@@ -595,13 +599,13 @@ public class OneDriveService internal constructor(
     }
 
     /**
-     * The minimum time to wait before sending rate-limited batch requests again, or `null` to
-     * give up on all of them.
+     * The minimum time to wait before sending rate-limited batch requests again, with jitter, or
+     * `null` to give up on all of them.
      */
     private fun batchRetryBackoff(attempt: Int): Duration? {
         val limiter = rateLimiter ?: return null
         if (attempt >= limiter.maxRetries) return null
-        return 2.0.pow(attempt).seconds
+        return rateLimitBackoff(attempt, batchRetryRandom)
     }
 
     private fun GraphBatchSubResponse.retryAfter(): Duration? {

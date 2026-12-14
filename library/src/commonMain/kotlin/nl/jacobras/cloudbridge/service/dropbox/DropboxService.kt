@@ -53,6 +53,7 @@ import nl.jacobras.cloudbridge.model.asFolderPath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.LIST_PAGE_SIZE
 import nl.jacobras.cloudbridge.service.oauth.OAuthCloudService
+import nl.jacobras.cloudbridge.service.rateLimitBackoff
 import nl.jacobras.cloudbridge.util.BatchProgressTracker
 import nl.jacobras.cloudbridge.util.forEachChunk
 import nl.jacobras.cloudbridge.util.isFatal
@@ -60,7 +61,6 @@ import nl.jacobras.cloudbridge.util.mapUnknownErrors
 import nl.jacobras.cloudbridge.util.reportChunkSent
 import nl.jacobras.cloudbridge.util.retryAfter
 import nl.jacobras.cloudbridge.util.transferTo
-import kotlin.math.pow
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -245,12 +245,13 @@ public class DropboxService internal constructor(
 
     /**
      * The time to wait before sending rate-limited batch entries again, or `null` to give up on
-     * them. Dropbox gives no retry time for single entries, so this is only the back-off.
+     * them. Dropbox gives no retry time for single entries, so this is only the back-off, with
+     * jitter so instances that were throttled at the same moment don't collide again.
      */
     private fun batchRetryBackoff(attempt: Int): Duration? {
         val limiter = rateLimiter ?: return null
         if (attempt >= limiter.maxRetries) return null
-        return 2.0.pow(attempt).seconds.takeIf { it <= limiter.maxRetryDelay }
+        return rateLimitBackoff(attempt, batchRetryRandom).takeIf { it <= limiter.maxRetryDelay }
     }
 
     /**

@@ -21,6 +21,7 @@ import nl.jacobras.cloudbridge.auth.OAuthTokenRefresher
 import nl.jacobras.cloudbridge.auth.TokenResponse
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.oauth.TokenHolder
+import nl.jacobras.cloudbridge.util.AlwaysZeroRandom
 import nl.jacobras.cloudbridge.util.isFatal
 import nl.jacobras.cloudbridge.util.testClientInfo
 import kotlin.random.Random
@@ -340,8 +341,4 @@ class CallDispatcherTest {
         random = random,
         responseErrorMapper = { CloudBridgeException.Unknown(this) }
     )
-}
-
-private object AlwaysZeroRandom : Random() {
-    override fun nextBits(bitCount: Int): Int = 0
 }

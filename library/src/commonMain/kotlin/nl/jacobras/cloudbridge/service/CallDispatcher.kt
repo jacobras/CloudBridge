@@ -92,7 +92,7 @@ internal class CallDispatcher(
         val limiter = rateLimiter ?: return null
         if (attempt >= limiter.maxRetries) return null
 
-        val backoff = (2.0.pow(attempt) * (1 + random.nextDouble() * MAX_JITTER)).seconds
+        val backoff = rateLimitBackoff(attempt, random)
         val retryDelay = maxOf(rateLimitException.retryAfter ?: Duration.ZERO, backoff)
         return retryDelay.takeIf { it <= limiter.maxRetryDelay }
     }
@@ -113,6 +113,15 @@ internal class CallDispatcher(
             throw if (e.isFatal()) e else CloudBridgeException.Unknown(e)
         }
     }
+}
+
+/**
+ * The exponential back-off before retry [attempt] (counted from 0) of a rate-limited request:
+ * 1, 2, 4... seconds, plus up to [MAX_JITTER] of that, so requests that were rate limited at the
+ * same moment don't all fire again at the same moment.
+ */
+internal fun rateLimitBackoff(attempt: Int, random: Random): Duration {
+    return (2.0.pow(attempt) * (1 + random.nextDouble() * MAX_JITTER)).seconds
 }
 
 /**

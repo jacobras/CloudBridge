@@ -5,9 +5,12 @@ package nl.jacobras.cloudbridge.service.onedrive
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.each
+import assertk.assertions.hasSize
+import assertk.assertions.isBetween
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNotEqualTo
 import assertk.assertions.prop
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -41,6 +44,7 @@ import nl.jacobras.cloudbridge.model.asFilePath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.util.testClientInfo
 import kotlin.io.encoding.Base64
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.time.Duration.Companion.seconds
 
@@ -197,6 +201,25 @@ class OneDriveBatchUploadTest {
             .isInstanceOf<CloudBridgeException.RateLimitException>()
         // First attempt and 3 retries.
         assertThat(engine.requestHistory.size).isEqualTo(4)
+    }
+
+    @Test
+    fun `back-off of rate-limited requests gets up to 50 percent jitter`() = runTest {
+        val batchTimes = mutableListOf<Long>()
+        val engine = MockEngine { request ->
+            batchTimes += testScheduler.currentTime
+            respondToBatch(request, retryAfterSeconds = { 0 }) { true }
+        }
+        val service = service(engine).apply { batchRetryRandom = Random(seed = 42) }
+
+        service.uploadTextFiles(listOf(BatchTextUploadEntry.Create("/a.txt".asFilePath(), "x")))
+
+        val delays = batchTimes.zipWithNext { a, b -> b - a }
+        assertThat(delays).hasSize(3)
+        assertThat(delays[0]).isBetween(1_000L, 1_500L)
+        assertThat(delays[1]).isBetween(2_000L, 3_000L)
+        assertThat(delays[2]).isBetween(4_000L, 6_000L)
+        assertThat(delays).isNotEqualTo(listOf(1_000L, 2_000L, 4_000L))
     }
 
     @Test

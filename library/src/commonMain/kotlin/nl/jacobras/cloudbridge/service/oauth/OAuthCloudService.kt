@@ -20,6 +20,7 @@ import nl.jacobras.cloudbridge.auth.TokenResponse
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.CallDispatcher
 import nl.jacobras.cloudbridge.util.TokenScopedCache
+import kotlin.random.Random
 import kotlin.time.Clock
 
 /**
@@ -49,6 +50,11 @@ public abstract class OAuthCloudService internal constructor(
     )
 
     protected abstract val baseUrl: String
+
+    /**
+     * Source of the back-off jitter of retried batch entries. Replaced in tests.
+     */
+    internal var batchRetryRandom: Random = Random.Default
 
     protected val ktorfit: Ktorfit by lazy { buildKtorfit(withAuth = true) }
 

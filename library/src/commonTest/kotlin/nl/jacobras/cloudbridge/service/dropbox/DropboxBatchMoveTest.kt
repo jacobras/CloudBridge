@@ -40,6 +40,7 @@ import nl.jacobras.cloudbridge.model.CloudItemId
 import nl.jacobras.cloudbridge.model.asFilePath
 import nl.jacobras.cloudbridge.model.asFolderPath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
+import nl.jacobras.cloudbridge.util.AlwaysZeroRandom
 import nl.jacobras.cloudbridge.util.testClientInfo
 import kotlin.test.Test
 
@@ -374,7 +375,7 @@ class DropboxBatchMoveTest {
             maxConcurrentWrites = 1,
             timeSource = testTimeSource
         )
-    )
+    ).apply { batchRetryRandom = AlwaysZeroRandom }
 
     private fun MockRequestHandleScope.respondJson(content: String): HttpResponseData = respond(
         content = content,

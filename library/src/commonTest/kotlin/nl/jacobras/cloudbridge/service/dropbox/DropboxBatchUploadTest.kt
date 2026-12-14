@@ -5,9 +5,12 @@ package nl.jacobras.cloudbridge.service.dropbox
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.each
+import assertk.assertions.hasSize
+import assertk.assertions.isBetween
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNotEqualTo
 import assertk.assertions.prop
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -39,9 +42,11 @@ import nl.jacobras.cloudbridge.internal.InternalCloudBridgeApi
 import nl.jacobras.cloudbridge.model.CloudItemId
 import nl.jacobras.cloudbridge.model.asFilePath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
+import nl.jacobras.cloudbridge.util.AlwaysZeroRandom
 import nl.jacobras.cloudbridge.util.bufferOf
 import nl.jacobras.cloudbridge.util.failingSource
 import nl.jacobras.cloudbridge.util.testClientInfo
+import kotlin.random.Random
 import kotlin.test.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -356,6 +361,30 @@ class DropboxBatchUploadTest {
     }
 
     @Test
+    fun `back-off of throttled commits gets up to 50 percent jitter`() = runTest {
+        val finishTimes = mutableListOf<Long>()
+        val handler = batchHandler(failures = mapOf("/a.txt" to TOO_MANY_WRITES_ENTRY))
+        val engine = MockEngine { request ->
+            if (request.endpoint == "finish_batch_v2") {
+                finishTimes += testScheduler.currentTime
+            }
+            handler(request)
+        }
+        val service = service(engine).apply { batchRetryRandom = Random(seed = 42) }
+
+        service.uploadFiles(
+            listOf(BatchBinaryUploadEntry.Create("/a.txt".asFilePath(), source = { bufferOf(3) }))
+        )
+
+        val delays = finishTimes.zipWithNext { a, b -> b - a }
+        assertThat(delays).hasSize(3)
+        assertThat(delays[0]).isBetween(1_000L, 1_500L)
+        assertThat(delays[1]).isBetween(2_000L, 3_000L)
+        assertThat(delays[2]).isBetween(4_000L, 6_000L)
+        assertThat(delays).isNotEqualTo(listOf(1_000L, 2_000L, 4_000L))
+    }
+
+    @Test
     fun `failing retry commit fails only the retried sessions`() = runTest {
         var finishAttempts = 0
         val handler = batchHandler(failures = mapOf("/b.txt" to TOO_MANY_WRITES_ENTRY))
@@ -464,7 +493,7 @@ class DropboxBatchUploadTest {
             maxConcurrentWrites = 1,
             timeSource = testTimeSource
         )
-    )
+    ).apply { batchRetryRandom = AlwaysZeroRandom }
 
     /**
      * Responds to upload session requests, and to `finish_batch_v2` with a success entry for
