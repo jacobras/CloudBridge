@@ -4,7 +4,6 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.ResponseException
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpStatusCode
-import io.ktor.utils.io.core.toByteArray
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -14,7 +13,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.io.Buffer
 import kotlinx.io.Sink
 import kotlinx.io.Source
-import kotlinx.io.writeString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -55,6 +53,7 @@ import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.LIST_PAGE_SIZE
 import nl.jacobras.cloudbridge.service.oauth.OAuthCloudService
 import nl.jacobras.cloudbridge.util.BatchProgressTracker
+import nl.jacobras.cloudbridge.util.encodeUtf8
 import nl.jacobras.cloudbridge.util.forEachChunk
 import nl.jacobras.cloudbridge.util.isFatal
 import nl.jacobras.cloudbridge.util.mapUnknownErrors
@@ -62,6 +61,7 @@ import nl.jacobras.cloudbridge.util.reportChunkSent
 import nl.jacobras.cloudbridge.util.retryAfter
 import nl.jacobras.cloudbridge.util.transferTo
 import nl.jacobras.cloudbridge.util.utf8Size
+import nl.jacobras.cloudbridge.util.writeUtf8Text
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -299,7 +299,7 @@ public class DropboxService internal constructor(
                         mode = Mode.Add
                     )
                 ),
-                content = content.toByteArray()
+                content = content.encodeUtf8()
             )
             response.toCloudFile()
         }
@@ -314,7 +314,7 @@ public class DropboxService internal constructor(
                         mode = Mode.Overwrite
                     )
                 ),
-                content = content.toByteArray()
+                content = content.encodeUtf8()
             )
             response.toCloudFile()
         }
@@ -737,7 +737,7 @@ public class DropboxService internal constructor(
 }
 
 private fun BatchTextUploadEntry.toBinaryEntry(): BatchBinaryUploadEntry {
-    val source = suspend { Buffer().apply { writeString(content) } }
+    val source = suspend { Buffer().apply { writeUtf8Text(content) } }
     val sizeInBytes = content.utf8Size()
     return when (this) {
         is BatchTextUploadEntry.Create -> BatchBinaryUploadEntry.Create(

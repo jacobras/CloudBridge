@@ -104,7 +104,7 @@ class OneDriveBatchUploadTest {
     }
 
     @Test
-    fun `lone surrogate is sent as a question mark and counted as 1 byte`() = runTest {
+    fun `lone surrogate is sent as U+FFFD and counted as 3 bytes`() = runTest {
         val engine = MockEngine { request -> respondToBatch(request) }
         val service = service(engine)
         val progress = mutableListOf<BatchUploadProgress>()
@@ -115,9 +115,9 @@ class OneDriveBatchUploadTest {
         )
 
         val body = engine.requestHistory.single().subRequests().single()["body"]!!.jsonPrimitive.content
-        assertThat(Base64.decode(body).decodeToString()).isEqualTo("a?é")
-        assertThat(progress.single().batchTotalBytes).isEqualTo(4L)
-        assertThat(progress.single().batchBytesSent).isEqualTo(4L)
+        assertThat(Base64.decode(body).decodeToString()).isEqualTo("a�é")
+        assertThat(progress.single().batchTotalBytes).isEqualTo(6L)
+        assertThat(progress.single().batchBytesSent).isEqualTo(6L)
     }
 
     @Test

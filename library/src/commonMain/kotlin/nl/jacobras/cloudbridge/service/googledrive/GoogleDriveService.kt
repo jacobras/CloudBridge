@@ -22,7 +22,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.content.TextContent
 import io.ktor.http.isSuccess
-import io.ktor.utils.io.core.toByteArray
 import kotlinx.io.Sink
 import kotlinx.io.Source
 import kotlinx.serialization.json.Json
@@ -48,6 +47,7 @@ import nl.jacobras.cloudbridge.model.asFilePath
 import nl.jacobras.cloudbridge.model.asFolderPath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.oauth.OAuthCloudService
+import nl.jacobras.cloudbridge.util.encodeUtf8
 import nl.jacobras.cloudbridge.util.forEachChunk
 import nl.jacobras.cloudbridge.util.mapUnknownErrors
 import nl.jacobras.cloudbridge.util.reportChunkSent
@@ -214,7 +214,7 @@ public class GoogleDriveService internal constructor(
         return tryCall(path.toString()) {
             createSingle(
                 metadata = metadata,
-                content = content.toByteArray()
+                content = content.encodeUtf8()
             ).toCloudFile(isRoot = path.toFolderPath().isRoot)
         }
     }
@@ -224,7 +224,7 @@ public class GoogleDriveService internal constructor(
             api.updateFile(
                 id = id.value,
                 contentType = "text/plain",
-                content = content.toByteArray()
+                content = content.encodeUtf8()
             )
         }
         return response.toCloudFile(isRoot = response.isInRoot())

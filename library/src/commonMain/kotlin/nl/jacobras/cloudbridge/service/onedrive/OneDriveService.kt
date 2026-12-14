@@ -236,7 +236,7 @@ public class OneDriveService internal constructor(
         val response = api.createFile(
             path = path.toString(withLeadingSlash = false),
             contentType = "text/plain",
-            content = content.encodeToByteArray()
+            content = content.encodeUtf8()
         )
         response.toCloudFile(path)
     }
@@ -246,7 +246,7 @@ public class OneDriveService internal constructor(
             api.updateFile(
                 id = id.value,
                 contentType = "text/plain",
-                content = content.encodeToByteArray()
+                content = content.encodeUtf8()
             )
         }
         return response.toCloudFile(response.resolvePath())

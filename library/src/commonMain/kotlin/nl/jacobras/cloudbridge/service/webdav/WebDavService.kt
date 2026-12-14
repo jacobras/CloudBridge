@@ -48,6 +48,7 @@ import nl.jacobras.cloudbridge.service.CallDispatcher
 import nl.jacobras.cloudbridge.service.webdav.parser.WebDavListParser
 import nl.jacobras.cloudbridge.service.webdav.parser.WebDavResource
 import nl.jacobras.cloudbridge.util.SafeSourceOpener
+import nl.jacobras.cloudbridge.util.encodeUtf8
 import nl.jacobras.cloudbridge.util.ensureSuffix
 import nl.jacobras.cloudbridge.util.forEachChunk
 import nl.jacobras.cloudbridge.util.retryAfter
@@ -263,7 +264,7 @@ public class WebDavService internal constructor(
      * Can be sent multiple times, as needed for retries after rate limiting.
      */
     private fun textContent(content: String): OutgoingContent {
-        return ByteArrayContent(content.encodeToByteArray(), ContentType.parse(TEXT_MIME_TYPE))
+        return ByteArrayContent(content.encodeUtf8(), ContentType.parse(TEXT_MIME_TYPE))
     }
 
     override suspend fun downloadFile(id: CloudItemId): String = tryCall(id.value) {
