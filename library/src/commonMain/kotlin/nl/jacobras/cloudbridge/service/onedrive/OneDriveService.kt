@@ -54,7 +54,6 @@ import nl.jacobras.cloudbridge.model.asFilePath
 import nl.jacobras.cloudbridge.model.asFolderPath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.oauth.OAuthCloudService
-import nl.jacobras.cloudbridge.service.rateLimitBackoff
 import nl.jacobras.cloudbridge.util.BatchProgressTracker
 import nl.jacobras.cloudbridge.util.base64Length
 import nl.jacobras.cloudbridge.util.forEachChunk
@@ -596,16 +595,6 @@ public class OneDriveService internal constructor(
             batches += current
         }
         return batches
-    }
-
-    /**
-     * The minimum time to wait before sending rate-limited batch requests again, with jitter, or
-     * `null` to give up on all of them.
-     */
-    private fun batchRetryBackoff(attempt: Int): Duration? {
-        val limiter = rateLimiter ?: return null
-        if (attempt >= limiter.maxRetries) return null
-        return rateLimitBackoff(attempt, batchRetryRandom)
     }
 
     private fun GraphBatchSubResponse.retryAfter(): Duration? {

@@ -11,17 +11,19 @@ import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import nl.jacobras.cloudbridge.CloudBridge.defaultHttpClient
-import nl.jacobras.cloudbridge.CloudService
 import nl.jacobras.cloudbridge.CloudBridgeException
+import nl.jacobras.cloudbridge.CloudService
 import nl.jacobras.cloudbridge.auth.ClientInfo
 import nl.jacobras.cloudbridge.auth.CloudAccessToken
 import nl.jacobras.cloudbridge.auth.TokenRefresher
 import nl.jacobras.cloudbridge.auth.TokenResponse
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.CallDispatcher
+import nl.jacobras.cloudbridge.service.rateLimitBackoff
 import nl.jacobras.cloudbridge.util.TokenScopedCache
 import kotlin.random.Random
 import kotlin.time.Clock
+import kotlin.time.Duration
 
 /**
  * @param clientInfo Identifies the app with the cloud service.
@@ -55,6 +57,18 @@ public abstract class OAuthCloudService internal constructor(
      * Source of the back-off jitter of retried batch entries. Replaced in tests.
      */
     internal var batchRetryRandom: Random = Random.Default
+
+    /**
+     * The time to wait before sending rate-limited batch entries again, with jitter so instances
+     * that were rate limited at the same moment don't collide again. Returns `null` to stop
+     * retrying when no rate limiter is set, or after [RateLimiter.maxRetries] retries, or
+     * when it would exceed [RateLimiter.maxRetryDelay].
+     */
+    internal fun batchRetryBackoff(attempt: Int): Duration? {
+        val limiter = rateLimiter ?: return null
+        if (attempt >= limiter.maxRetries) return null
+        return rateLimitBackoff(attempt, batchRetryRandom).takeIf { it <= limiter.maxRetryDelay }
+    }
 
     protected val ktorfit: Ktorfit by lazy { buildKtorfit(withAuth = true) }
 
