@@ -290,6 +290,30 @@ class OneDriveBatchUploadTest {
     }
 
     @Test
+    fun `each request has its own rate-limit retries`() = runTest {
+        var batchCount = 0
+        val engine = MockEngine { request ->
+            batchCount++
+            respondToBatch(
+                request,
+                isUnauthorized = { id -> batchCount == 1 && id == "1" },
+                isRateLimited = { id -> (batchCount == 1 && id == "0") || (batchCount == 2 && id == "1") }
+            )
+        }
+        val service = service(engine, maxRetries = 1, refresh = { CloudAccessToken("new") })
+
+        val results = service.uploadTextFiles(
+            listOf("/a.txt", "/b.txt").map { BatchTextUploadEntry.Create(it.asFilePath(), "x") }
+        )
+
+        // The retry of "0" after its 429 doesn't use up the single retry of "1".
+        assertThat(results).each { it.isInstanceOf<BatchUploadResult.Success<BatchTextUploadEntry>>() }
+        assertThat(engine.requestHistory.map {
+            it.subRequests().map { r -> r["id"]!!.jsonPrimitive.content }.sorted()
+        }).containsExactly(listOf("0", "1"), listOf("0", "1"), listOf("1"))
+    }
+
+    @Test
     fun `requests that stay unauthorized after refreshing fail without refreshing again`() = runTest {
         var refreshes = 0
         val engine = MockEngine { request -> respondToBatch(request, isUnauthorized = { it == "1" }) }
@@ -468,6 +492,7 @@ class OneDriveBatchUploadTest {
     private fun TestScope.service(
         engine: MockEngine,
         token: CloudAccessToken = CloudAccessToken("old"),
+        maxRetries: Int = 3,
         refresh: suspend () -> CloudAccessToken?,
         onTokenRefreshed: ((CloudAccessToken) -> Unit)? = null
     ) = OneDriveService(
@@ -477,6 +502,7 @@ class OneDriveBatchUploadTest {
         rateLimiter = RateLimiter(
             maxConcurrent = 5,
             maxRatePerSecond = Double.POSITIVE_INFINITY,
+            maxRetries = maxRetries,
             timeSource = testTimeSource
         ),
         tokenRefresher = object : TokenRefresher {

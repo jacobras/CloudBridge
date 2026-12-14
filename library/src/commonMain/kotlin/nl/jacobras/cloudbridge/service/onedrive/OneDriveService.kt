@@ -500,7 +500,8 @@ public class OneDriveService internal constructor(
         onFailure: (index: Int, error: CloudBridgeException) -> Unit
     ) {
         var pending = requests
-        var rateLimitAttempt = 0
+        // Per request, so retries of other requests don't use up its allowance.
+        val rateLimitRetries = mutableMapOf<Int, Int>()
         var refreshedAfterUnauthorized = false
         while (pending.isNotEmpty()) {
             val round = sendGraphBatches(
@@ -518,7 +519,7 @@ public class OneDriveService internal constructor(
             val rateLimitedToRetry = if (round.rateLimited.isEmpty()) {
                 emptyList()
             } else {
-                backOffRateLimited(round.rateLimited, rateLimitAttempt++, onFailure)
+                backOffRateLimited(round.rateLimited, rateLimitRetries, onFailure)
             }
             pending = unauthorizedToRetry + rateLimitedToRetry
         }
@@ -597,31 +598,35 @@ public class OneDriveService internal constructor(
 
     /**
      * Waits before rate-limited requests are sent again. Requests that asked to wait longer than
-     * allowed, or that were retried too often, fail on their own, so they don't make the requests
-     * that can still be retried fail too.
+     * allowed, or that were retried too often themselves, fail on their own, so they don't make
+     * the requests that can still be retried fail too.
      *
+     * @param retries The number of rate-limit retries per request index so far, updated here.
      * @return The requests to send again.
      */
     private suspend fun backOffRateLimited(
         rateLimited: List<Pair<PendingBatchRequest, Duration?>>,
-        attempt: Int,
+        retries: MutableMap<Int, Int>,
         onFailure: (index: Int, error: CloudBridgeException) -> Unit
     ): List<PendingBatchRequest> {
-        val backoff = batchRetryBackoff(attempt)
         val maxRetryDelay = rateLimiter?.maxRetryDelay ?: Duration.ZERO
-        val (retryable, exceeded) = rateLimited.partition { (_, retryAfter) ->
-            backoff != null && maxOf(retryAfter ?: Duration.ZERO, backoff) <= maxRetryDelay
+        val retryable = mutableListOf<PendingBatchRequest>()
+        var delay = Duration.ZERO
+        for ((request, retryAfter) in rateLimited) {
+            val attempt = retries[request.index] ?: 0
+            val wait = batchRetryBackoff(attempt)?.let { maxOf(retryAfter ?: Duration.ZERO, it) }
+            if (wait == null || wait > maxRetryDelay) {
+                onFailure(request.index, CloudBridgeException.RateLimitException(retryAfter))
+            } else {
+                retries[request.index] = attempt + 1
+                retryable += request
+                delay = maxOf(delay, wait)
+            }
         }
-        exceeded.forEach { (request, retryAfter) ->
-            onFailure(request.index, CloudBridgeException.RateLimitException(retryAfter))
+        if (retryable.isNotEmpty()) {
+            rateLimiter?.pause(delay)
         }
-        if (retryable.isEmpty()) {
-            return emptyList()
-        }
-
-        val retryAfter = retryable.mapNotNull { it.second }.maxOrNull() ?: Duration.ZERO
-        rateLimiter?.pause(maxOf(retryAfter, checkNotNull(backoff)))
-        return retryable.map { it.first }
+        return retryable
     }
 
     /**
