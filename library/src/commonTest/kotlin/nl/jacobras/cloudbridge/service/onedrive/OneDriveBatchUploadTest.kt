@@ -50,6 +50,7 @@ import kotlin.io.encoding.Base64
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -266,6 +267,29 @@ class OneDriveBatchUploadTest {
     }
 
     @Test
+    fun `token that was refreshed while sending the batch is refreshed again when it's rejected`() = runTest {
+        val newTokens = ArrayDeque(listOf("new", "newer"))
+        val engine = MockEngine { request ->
+            val token = request.headers[HttpHeaders.Authorization]
+            respondToBatch(request, isUnauthorized = { id -> token == "Bearer new" && id == "1" })
+        }
+        // Expired, so tryCall() refreshes it to "new" right before sending the first batch.
+        val service = service(
+            engine,
+            token = CloudAccessToken("old", expiresAt = Instant.DISTANT_PAST),
+            refresh = { CloudAccessToken(newTokens.removeFirst()) }
+        )
+
+        val results = service.uploadTextFiles(
+            listOf("/a.txt", "/b.txt").map { BatchTextUploadEntry.Create(it.asFilePath(), "x") }
+        )
+
+        assertThat(results).each { it.isInstanceOf<BatchUploadResult.Success<BatchTextUploadEntry>>() }
+        assertThat(engine.requestHistory.map { it.headers[HttpHeaders.Authorization] })
+            .containsExactly("Bearer new", "Bearer newer")
+    }
+
+    @Test
     fun `requests that stay unauthorized after refreshing fail without refreshing again`() = runTest {
         var refreshes = 0
         val engine = MockEngine { request -> respondToBatch(request, isUnauthorized = { it == "1" }) }
@@ -439,15 +463,16 @@ class OneDriveBatchUploadTest {
     )
 
     /**
-     * Service with the token `old`, which [refresh] replaces.
+     * Service with [token], which [refresh] replaces.
      */
     private fun TestScope.service(
         engine: MockEngine,
+        token: CloudAccessToken = CloudAccessToken("old"),
         refresh: suspend () -> CloudAccessToken?,
         onTokenRefreshed: ((CloudAccessToken) -> Unit)? = null
     ) = OneDriveService(
         clientInfo = testClientInfo,
-        token = CloudAccessToken("old"),
+        token = token,
         httpClientOverride = HttpClient(engine) { applyDefaults() },
         rateLimiter = RateLimiter(
             maxConcurrent = 5,

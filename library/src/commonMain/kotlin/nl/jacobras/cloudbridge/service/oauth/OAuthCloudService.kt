@@ -172,7 +172,28 @@ public abstract class OAuthCloudService internal constructor(
 
     private fun getAuthHeader(): String? {
         val token = tokenHolder.token ?: return null
-        return "Bearer ${token.accessToken}"
+        return token.toAuthHeader()
+    }
+
+    private fun CloudAccessToken.toAuthHeader(): String = "Bearer $accessToken"
+
+    /**
+     * The token a request was sent with, from its [authHeader]: [currentToken] if the header is of
+     * that, otherwise [tokenBeforeSending], which was replaced since. Passing a replaced token to
+     * [refreshAfterUnauthorized] doesn't refresh again, so the retry uses the current token.
+     *
+     * @param tokenBeforeSending [currentToken] right before the request was made.
+     */
+    internal fun getUsedToken(
+        authHeader: String?,
+        tokenBeforeSending: CloudAccessToken?
+    ): CloudAccessToken? {
+        val current = currentToken
+        return if (current != null && authHeader == current.toAuthHeader()) {
+            current
+        } else {
+            tokenBeforeSending
+        }
     }
 
     /**

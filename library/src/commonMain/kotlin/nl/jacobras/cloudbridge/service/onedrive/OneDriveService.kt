@@ -8,6 +8,7 @@ import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.request
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -57,13 +58,13 @@ import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.oauth.OAuthCloudService
 import nl.jacobras.cloudbridge.util.BatchProgressTracker
 import nl.jacobras.cloudbridge.util.base64Length
+import nl.jacobras.cloudbridge.util.encodeUtf8
 import nl.jacobras.cloudbridge.util.forEachChunk
 import nl.jacobras.cloudbridge.util.mapUnknownErrors
 import nl.jacobras.cloudbridge.util.parseRetryAfterHeader
 import nl.jacobras.cloudbridge.util.reportChunkSent
 import nl.jacobras.cloudbridge.util.retryAfter
 import nl.jacobras.cloudbridge.util.transferTo
-import nl.jacobras.cloudbridge.util.encodeUtf8
 import nl.jacobras.cloudbridge.util.utf8Size
 import kotlin.io.encoding.Base64
 import kotlin.time.Clock
@@ -536,21 +537,20 @@ public class OneDriveService internal constructor(
     ): GraphBatchRound {
         val round = GraphBatchRound()
         for (batch in requests.toBatches()) {
-            val usedToken = currentToken
-            val responses = try {
-                sendBatch(GraphBatchRequest(batch.map { it.createRequest(it.id) })).responses.associateBy { it.id }
+            val (responses, usedToken) = try {
+                val sent = sendBatch(GraphBatchRequest(batch.map { it.createRequest(it.id) }))
+                sent.response.responses.associateBy { it.id } to sent.usedToken
             } catch (e: CloudBridgeException) {
                 batch.forEach { onFailure(it.index, e) }
                 continue
             }
             for (request in batch) {
                 val response = responses[request.id]
-                when {
-                    response?.status == HttpStatusCode.TooManyRequests.value -> {
+                when (response?.status) {
+                    HttpStatusCode.TooManyRequests.value -> {
                         round.rateLimited += request to response.retryAfter()
                     }
-                    response?.status == HttpStatusCode.Unauthorized.value &&
-                            retryUnauthorized && usedToken != null -> {
+                    HttpStatusCode.Unauthorized.value if retryUnauthorized && usedToken != null -> {
                         round.unauthorized += request to response
                         round.unauthorizedToken = round.unauthorizedToken ?: usedToken
                     }
@@ -579,8 +579,16 @@ public class OneDriveService internal constructor(
             return emptyList()
         }
         if (!refreshed) {
-            logger.warn("${round.unauthorized.size} batch requests unauthorized and token can't be refreshed", null)
-            round.unauthorized.forEach { (request, response) -> onResponse(request.index, response) }
+            logger.warn(
+                "${round.unauthorized.size} batch requests unauthorized and token can't be refreshed",
+                null
+            )
+            round.unauthorized.forEach { (request, response) ->
+                onResponse(
+                    request.index,
+                    response
+                )
+            }
             return emptyList()
         }
         logger.log("Token refreshed after ${round.unauthorized.size} unauthorized batch requests, retrying them")
@@ -616,14 +624,25 @@ public class OneDriveService internal constructor(
         return retryable.map { it.first }
     }
 
-    private suspend fun sendBatch(request: GraphBatchRequest): GraphBatchResponse {
+    /**
+     * Sends [request]. [tryCall] can refresh the token before or between its attempts, so the
+     * token is taken from the final attempt itself.
+     */
+    private suspend fun sendBatch(request: GraphBatchRequest): SentGraphBatch {
         val body = json.encodeToString(request)
         return tryCall {
+            val tokenBeforeSending = currentToken
             val response = clientWithAuth.post("${baseUrl}v1.0/\$batch") {
                 contentType(ContentType.Application.Json)
                 setBody(body)
             }
-            json.decodeFromString<GraphBatchResponse>(response.bodyAsText())
+            SentGraphBatch(
+                response = json.decodeFromString<GraphBatchResponse>(response.bodyAsText()),
+                usedToken = getUsedToken(
+                    authHeader = response.request.headers[HttpHeaders.Authorization],
+                    tokenBeforeSending = tokenBeforeSending
+                )
+            )
         }
     }
 
@@ -978,6 +997,14 @@ private const val BATCH_MAX_BYTES = 3_500_000L
 private const val BATCH_REQUEST_OVERHEAD = 100
 
 /**
+ * The [response] to a `$batch` request, and the token it was sent with.
+ */
+private class SentGraphBatch(
+    val response: GraphBatchResponse,
+    val usedToken: CloudAccessToken?
+)
+
+/**
  * The requests of one round of [OneDriveService.runGraphBatches] that can be resent.
  */
 private class GraphBatchRound {
@@ -985,7 +1012,7 @@ private class GraphBatchRound {
     val unauthorized = mutableListOf<Pair<PendingBatchRequest, GraphBatchSubResponse>>()
 
     /**
-     * The token of the first batch of which a request was unauthorized.
+     * The token sent with the first batch of which a request was unauthorized.
      */
     var unauthorizedToken: CloudAccessToken? = null
 }
