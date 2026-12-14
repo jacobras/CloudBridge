@@ -22,6 +22,7 @@ Multiple clouds, one Kotlin Multiplatform bridge. Supporting Android, iOS, web a
 * 👥 **Multi-user**: Some official SDKs allow only one user, CloudBridge has no limit.
 * 💥 **Unified error handling**: No different error codes to handle, but unified, typed errors.
 * 🚦 **Rate limiting**: Requests are throttled and automatically retried.
+* 📦 **Batch uploads**: Upload multiple files at once (for supported services).
 
 Limited access scopes by using _app folders_ are preferred by the library wherever possible.
 Furthermore, the library works with app folders, prefers IDs to paths and is strongly typed where
@@ -48,7 +49,7 @@ The library is published to Maven Central.
 
 ```kotlin
 dependencies {
-    implementation("nl.jacobras:cloudbridge:0.15.0")
+    implementation("nl.jacobras:cloudbridge:0.16.0")
 }
 ```
 

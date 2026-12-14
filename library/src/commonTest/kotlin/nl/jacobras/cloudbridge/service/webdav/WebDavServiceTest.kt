@@ -119,6 +119,38 @@ class WebDavServiceTest {
     }
 
     @Test
+    fun `create file sends lone surrogates as U+FFFD`() = runTest {
+        val engine = MockEngine { request ->
+            if (request.method == HttpMethod.Put) {
+                respond(content = "", status = HttpStatusCode.Created)
+            } else {
+                respond(
+                    content = """
+                        <?xml version="1.0"?>
+                        <d:multistatus xmlns:d="DAV:"><d:response><d:href>/server.php/note.txt</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>5</d:getcontentlength><d:getlastmodified>Tue, 02 Apr 2024 18:27:06 GMT</d:getlastmodified><d:displayname>note.txt</d:displayname><d:getetag>"abc123"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>
+                    """.trimIndent(),
+                    status = HttpStatusCode.MultiStatus,
+                    headers = headersOf(HttpHeaders.ContentType, "application/xml; charset=utf-8")
+                )
+            }
+        }
+        val service = WebDavService(
+            credentials = WebDavCredentials(
+                serverUrl = "https://webdav.example.com/server.php",
+                username = "user",
+                password = "pass"
+            ),
+            httpClient = HttpClient(engine) { applyDefaults() }
+        )
+
+        service.createFile("/note.txt".asFilePath(), "a\uD800b")
+
+        val put = engine.requestHistory.first { it.method == HttpMethod.Put }
+        assertThat(put.body.toByteArray().toList())
+            .isEqualTo("a�b".encodeToByteArray().toList())
+    }
+
+    @Test
     fun `rate-limited text upload is retried with the same body`() = runTest {
         val engine = rateLimitOncePutEngine()
         val service = webDavService(

@@ -8,6 +8,7 @@ import net.thauvin.erik.urlencoder.UrlEncoderUtil
 import nl.jacobras.cloudbridge.CloudBridgeException
 import nl.jacobras.cloudbridge.persistence.librarySettings
 import nl.jacobras.cloudbridge.security.SecurityUtil
+import nl.jacobras.cloudbridge.util.isFatal
 
 internal abstract class CloudAuthenticator(
     private val clientId: String,
@@ -115,7 +116,7 @@ internal abstract class PkceAuthenticator(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            throw CloudBridgeException.Unknown(e)
+            throw if (e.isFatal()) e else CloudBridgeException.Unknown(e)
         } finally {
             librarySettings.codeVerifier = null
         }

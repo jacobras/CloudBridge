@@ -7,6 +7,7 @@ import assertk.assertions.isBetween
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isSameInstanceAs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -20,6 +21,8 @@ import nl.jacobras.cloudbridge.auth.OAuthTokenRefresher
 import nl.jacobras.cloudbridge.auth.TokenResponse
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.oauth.TokenHolder
+import nl.jacobras.cloudbridge.util.AlwaysZeroRandom
+import nl.jacobras.cloudbridge.util.isFatal
 import nl.jacobras.cloudbridge.util.testClientInfo
 import kotlin.random.Random
 import kotlin.test.Test
@@ -201,6 +204,26 @@ class CallDispatcherTest {
     }
 
     @Test
+    fun `rethrow fatal errors without wrapping them`() = runTest {
+        val dispatcher = dispatcher(limiter(maxConcurrent = 1, maxRetries = 1))
+        val error = Error("Fatal")
+
+        val failure = assertFailure {
+            dispatcher.tryCall("item") { throw error }
+        }
+        if (error.isFatal()) {
+            // JVM: java.lang.Error (like OutOfMemoryError) passes through as-is.
+            failure.isSameInstanceAs(error)
+        } else {
+            // Other platforms: kotlin.Error is also used for regular failures, so it's wrapped.
+            failure.isInstanceOf<CloudBridgeException.Unknown>()
+        }
+
+        // Permit was released, so the next call still runs.
+        dispatcher.tryCall("item") { }
+    }
+
+    @Test
     fun `refresh before the call when token expires within 1 minute`() = runTest {
         val refresher = FakeTokenHolder(canRefresh = true, expiresAt = now + 59.seconds)
         val dispatcher = dispatcher(null, refresher)
@@ -318,8 +341,4 @@ class CallDispatcherTest {
         random = random,
         responseErrorMapper = { CloudBridgeException.Unknown(this) }
     )
-}
-
-private object AlwaysZeroRandom : Random() {
-    override fun nextBits(bitCount: Int): Int = 0
 }

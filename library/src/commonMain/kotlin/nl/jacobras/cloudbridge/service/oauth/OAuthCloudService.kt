@@ -11,16 +11,19 @@ import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import nl.jacobras.cloudbridge.CloudBridge.defaultHttpClient
-import nl.jacobras.cloudbridge.CloudService
 import nl.jacobras.cloudbridge.CloudBridgeException
+import nl.jacobras.cloudbridge.CloudService
 import nl.jacobras.cloudbridge.auth.ClientInfo
 import nl.jacobras.cloudbridge.auth.CloudAccessToken
 import nl.jacobras.cloudbridge.auth.TokenRefresher
 import nl.jacobras.cloudbridge.auth.TokenResponse
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
 import nl.jacobras.cloudbridge.service.CallDispatcher
+import nl.jacobras.cloudbridge.service.rateLimitBackoff
 import nl.jacobras.cloudbridge.util.TokenScopedCache
+import kotlin.random.Random
 import kotlin.time.Clock
+import kotlin.time.Duration
 
 /**
  * @param clientInfo Identifies the app with the cloud service.
@@ -34,7 +37,7 @@ public abstract class OAuthCloudService internal constructor(
     internal val clientInfo: ClientInfo,
     startToken: CloudAccessToken?,
     private val httpClientOverride: HttpClient?,
-    rateLimiter: RateLimiter?,
+    internal val rateLimiter: RateLimiter?,
     tokenRefresher: TokenRefresher?,
     onTokenRefreshed: ((CloudAccessToken) -> Unit)?,
     clock: Clock
@@ -49,6 +52,23 @@ public abstract class OAuthCloudService internal constructor(
     )
 
     protected abstract val baseUrl: String
+
+    /**
+     * Source of the back-off jitter of retried batch entries. Replaced in tests.
+     */
+    internal var batchRetryRandom: Random = Random.Default
+
+    /**
+     * The time to wait before sending rate-limited batch entries again, with jitter so instances
+     * that were rate limited at the same moment don't collide again. Returns `null` to stop
+     * retrying when no rate limiter is set, or after [RateLimiter.maxRetries] retries, or
+     * when it would exceed [RateLimiter.maxRetryDelay].
+     */
+    internal fun batchRetryBackoff(attempt: Int): Duration? {
+        val limiter = rateLimiter ?: return null
+        if (attempt >= limiter.maxRetries) return null
+        return rateLimitBackoff(attempt, batchRetryRandom).takeIf { it <= limiter.maxRetryDelay }
+    }
 
     protected val ktorfit: Ktorfit by lazy { buildKtorfit(withAuth = true) }
 
@@ -130,9 +150,50 @@ public abstract class OAuthCloudService internal constructor(
         return tokenHolder.token != null
     }
 
+    /**
+     * The token that's currently used for requests.
+     */
+    internal val currentToken: CloudAccessToken?
+        get() = tokenHolder.token
+
+    /**
+     * Refreshes the token after a request made with [usedToken] was rejected as unauthorized, for
+     * failures inside a response that [tryCall] sees as successful, such as 401 sub-responses of a
+     * `$batch` request, where retrying the whole call would resend the sub-requests that already
+     * succeeded.
+     *
+     * @return `true` if a new token is available (refreshed by this or a concurrent call),
+     * `false` if it can't be refreshed.
+     * @throws CloudBridgeException if refreshing failed.
+     */
+    internal suspend fun refreshAfterUnauthorized(usedToken: CloudAccessToken): Boolean {
+        return tokenHolder.refresh(usedToken)
+    }
+
     private fun getAuthHeader(): String? {
         val token = tokenHolder.token ?: return null
-        return "Bearer ${token.accessToken}"
+        return token.toAuthHeader()
+    }
+
+    private fun CloudAccessToken.toAuthHeader(): String = "Bearer $accessToken"
+
+    /**
+     * The token a request was sent with, from its [authHeader]: [currentToken] if the header is of
+     * that, otherwise [tokenBeforeSending], which was replaced since. Passing a replaced token to
+     * [refreshAfterUnauthorized] doesn't refresh again, so the retry uses the current token.
+     *
+     * @param tokenBeforeSending [currentToken] right before the request was made.
+     */
+    internal fun getUsedToken(
+        authHeader: String?,
+        tokenBeforeSending: CloudAccessToken?
+    ): CloudAccessToken? {
+        val current = currentToken
+        return if (current != null && authHeader == current.toAuthHeader()) {
+            current
+        } else {
+            tokenBeforeSending
+        }
     }
 
     /**

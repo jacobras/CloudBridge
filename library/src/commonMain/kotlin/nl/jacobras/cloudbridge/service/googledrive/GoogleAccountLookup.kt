@@ -3,6 +3,7 @@ package nl.jacobras.cloudbridge.service.googledrive
 import kotlinx.coroutines.CancellationException
 import nl.jacobras.cloudbridge.CloudBridge.logger
 import nl.jacobras.cloudbridge.CloudBridgeException
+import nl.jacobras.cloudbridge.util.isFatal
 
 internal sealed interface GoogleAccountLookup {
 
@@ -50,8 +51,12 @@ internal suspend fun lookUpGoogleAccount(
         } catch (e: CancellationException) {
             throw e
         } catch (clearException: Throwable) {
-            logger.warn("Failed to clear the rejected access token", clearException)
-            throw e
+            throw if (clearException.isFatal()) {
+                clearException
+            } else {
+                logger.warn("Failed to clear the rejected access token", clearException)
+                e
+            }
         }
         return GoogleAccountLookup.StaleToken
     }
