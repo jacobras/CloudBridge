@@ -9,10 +9,12 @@ internal fun String.ensurePrefix(prefix: String): String {
 }
 
 /**
- * Number of bytes of this string encoded as UTF-8, without encoding it. A lone surrogate counts as
- * the 3 bytes of its replacement character.
+ * Number of bytes of this string encoded as UTF-8, without encoding it.
+ *
+ * @param loneSurrogateSize The size of the replacement of a lone surrogate: by default the 3 bytes
+ * of U+FFFD, or 1 for the `?` that kotlinx-io's `writeString` writes on every platform.
  */
-internal fun String.utf8Size(): Long {
+internal fun String.utf8Size(loneSurrogateSize: Int = 3): Long {
     var size = 0L
     var i = 0
     while (i < length) {
@@ -24,6 +26,7 @@ internal fun String.utf8Size(): Long {
                 i++
                 4
             }
+            c.isSurrogate() -> loneSurrogateSize
             else -> 3
         }
         i++

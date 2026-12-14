@@ -468,6 +468,31 @@ class DropboxBatchUploadTest {
     }
 
     @Test
+    fun `text sizes match the UTF-8 bytes that are sent`() = runTest {
+        val engine = batchEngine()
+        val service = service(engine)
+        // 2 + 3 + 4 bytes, and a lone surrogate that's written as '?' on every platform.
+        val contents = listOf("é€😀", "a\uD800b")
+        val progress = mutableListOf<BatchUploadProgress>()
+
+        service.uploadTextFiles(
+            entries = contents.mapIndexed { index, content ->
+                BatchTextUploadEntry.Create("/$index.txt".asFilePath(), content)
+            },
+            onProgress = { progress += it }
+        )
+
+        val sentBodies = engine.requestHistory.filter { it.endpoint == "start" }
+            .map { it.body.toByteArray().toList() }
+        assertThat(sentBodies.sortedBy { it.size }).containsExactly(
+            "a?b".encodeToByteArray().toList(),
+            "é€😀".encodeToByteArray().toList()
+        )
+        assertThat(progress).each { it.prop(BatchUploadProgress::batchTotalBytes).isEqualTo(12L) }
+        assertThat(progress.last().batchBytesSent).isEqualTo(12L)
+    }
+
+    @Test
     fun `text upload reports progress`() = runTest {
         val service = service(batchEngine())
         val entries = listOf(

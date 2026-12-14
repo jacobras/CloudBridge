@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.io.Buffer
 import kotlinx.io.Sink
 import kotlinx.io.Source
+import kotlinx.io.writeString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -60,6 +61,7 @@ import nl.jacobras.cloudbridge.util.mapUnknownErrors
 import nl.jacobras.cloudbridge.util.reportChunkSent
 import nl.jacobras.cloudbridge.util.retryAfter
 import nl.jacobras.cloudbridge.util.transferTo
+import nl.jacobras.cloudbridge.util.utf8Size
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -735,18 +737,18 @@ public class DropboxService internal constructor(
 }
 
 private fun BatchTextUploadEntry.toBinaryEntry(): BatchBinaryUploadEntry {
-    val bytes = content.encodeToByteArray()
-    val source = suspend { Buffer().apply { write(bytes) } }
+    val source = suspend { Buffer().apply { writeString(content) } }
+    val sizeInBytes = content.utf8Size(loneSurrogateSize = 1)
     return when (this) {
         is BatchTextUploadEntry.Create -> BatchBinaryUploadEntry.Create(
             path = path,
             source = source,
-            sizeInBytes = bytes.size.toLong()
+            sizeInBytes = sizeInBytes
         )
         is BatchTextUploadEntry.Update -> BatchBinaryUploadEntry.Update(
             id = id,
             source = source,
-            sizeInBytes = bytes.size.toLong()
+            sizeInBytes = sizeInBytes
         )
     }
 }
