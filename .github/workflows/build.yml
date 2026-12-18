@@ -32,7 +32,7 @@ jobs:
 
       - name: Compile & run tests
         run: >
-          ./gradlew kotlinUpgradeYarnLock
+          ./gradlew
           :library:desktopTest
           :demo:desktop:compileKotlinDesktop
           :demo:web:compileKotlinJs
