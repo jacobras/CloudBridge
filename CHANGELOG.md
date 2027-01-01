@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ConditionalUpdateCloudService` to update a file only if it hasn't changed, supported by Dropbox.
+  See [Updating a file only if unchanged](https://jacobras.github.io/CloudBridge/api/Files/#updating-a-file-only-if-unchanged).
+
 ## [0.16.0] - 2026-12-14
 
 ### Added

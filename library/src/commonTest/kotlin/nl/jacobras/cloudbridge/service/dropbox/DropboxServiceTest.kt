@@ -559,6 +559,83 @@ class DropboxServiceTest {
     }
 
     @Test
+    fun `update file if unchanged sends the expected revision`() = runTest {
+        val engine = MockEngine {
+            respond(
+                content = UPLOAD_RESPONSE,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val service = DropboxService(
+            clientInfo = testClientInfo,
+            token = CloudAccessToken("valid"),
+            httpClientOverride = HttpClient(engine) { applyDefaults() }
+        )
+
+        val file = service.updateFileIfUnchanged(
+            id = CloudItemId("id:1"),
+            content = "content",
+            expectedRevision = "a1c10ce0dd78"
+        )
+
+        assertThat(file.revision).isEqualTo("01640e48e7e6a010000000301ae1691")
+        assertThat(engine.requestHistory).single().given {
+            assertThat(it.url.toString()).isEqualTo("https://content.dropboxapi.com/2/files/upload")
+            assertThat(it.headers["Dropbox-API-Arg"]).isEqualTo(CONDITIONAL_UPDATE_ARG)
+        }
+    }
+
+    @Test
+    fun `update of a changed file throws ConflictException`() = runTest {
+        val engine = MockEngine {
+            respond(
+                content = """{"error_summary":"path/conflict/file/","error":{".tag":"path","reason":{".tag":"conflict","conflict":{".tag":"file"}},"upload_session_id":"session1"}}""",
+                status = HttpStatusCode.Conflict,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val service = DropboxService(
+            clientInfo = testClientInfo,
+            token = CloudAccessToken("valid"),
+            httpClientOverride = HttpClient(engine) { applyDefaults() }
+        )
+
+        assertFailure {
+            service.updateFileIfUnchanged(CloudItemId("id:1"), "content", "a1c10ce0dd78")
+        }.isInstanceOf<CloudBridgeException.ConflictException>()
+    }
+
+    @Test
+    fun `large conditional update sends the expected revision when committing`() = runTest {
+        val engine = MockEngine { request ->
+            respond(
+                content = when {
+                    request.url.encodedPath.endsWith("/start") -> """{"session_id":"session1"}"""
+                    else -> UPLOAD_RESPONSE
+                },
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val service = DropboxService(
+            clientInfo = testClientInfo,
+            token = CloudAccessToken("valid"),
+            httpClientOverride = HttpClient(engine) { applyDefaults() }
+        )
+        service.uploadChunkSize = 4
+
+        service.updateFileIfUnchanged(
+            id = CloudItemId("id:1"),
+            source = { bufferOf(6) },
+            expectedRevision = "a1c10ce0dd78"
+        )
+
+        assertThat(engine.requestHistory.map { it.headers["Dropbox-API-Arg"] }).containsExactly(
+            """{}""",
+            """{"cursor":{"session_id":"session1","offset":4},"commit":$CONDITIONAL_UPDATE_ARG}"""
+        )
+    }
+
+    @Test
     fun `writes are sent sequentially but reads concurrently`() = runTest {
         val lock = Mutex()
         val inFlight = mutableMapOf<String, Int>()
@@ -1013,3 +1090,6 @@ private const val UPLOAD_RESPONSE =
 
 private const val NOT_FOUND_RESPONSE =
     """{"error":{".tag":"path","path":{".tag":"not_found"}},"error_summary":"path/not_found/"}"""
+
+private const val CONDITIONAL_UPDATE_ARG =
+    """{"path":"id:1","mode":{".tag":"update","update":"a1c10ce0dd78"},"autorename":false,"strict_conflict":true}"""

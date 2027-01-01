@@ -110,6 +110,31 @@ try {
 }
 ```
 
+## Updating a file only if unchanged
+
+`updateFile()` overwrites the file, even if it was changed elsewhere in the meantime. To prevent
+that, pass the revision your content is based on to `updateFileIfUnchanged()`. A
+`CloudBridgeException.ConflictException` is thrown if the file has changed. Only Dropbox supports
+this for now, so check for support with a cast:
+
+```kotlin
+val conditionalService = service as? ConditionalUpdateCloudService
+if (conditionalService != null) {
+    try {
+        val updated = conditionalService.updateFileIfUnchanged(
+            id = file.id,
+            content = "Updated content",
+            expectedRevision = file.revision
+        )
+    } catch (e: CloudBridgeException.ConflictException) {
+        // Download the file again and merge, or ask the user which version to keep.
+    }
+}
+```
+
+Repeating an update that already succeeded, for example after a lost connection, also throws a
+`ConflictException`.
+
 ## Uploading binary or large files
 
 For images, archives and other binary content, pass a function that opens a `kotlinx.io.Source`.
