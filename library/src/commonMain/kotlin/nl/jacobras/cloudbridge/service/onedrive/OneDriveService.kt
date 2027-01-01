@@ -158,7 +158,8 @@ public class OneDriveService internal constructor(
         val response = api.getUserInfo()
         UserInfo(
             name = listOf(response.givenName, response.familyName).joinToString(separator = " "),
-            emailAddress = response.email
+            emailAddress = response.email,
+            accountId = response.sub
         )
     }
 

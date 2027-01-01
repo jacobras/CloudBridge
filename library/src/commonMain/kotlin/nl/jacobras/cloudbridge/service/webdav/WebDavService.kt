@@ -114,7 +114,8 @@ public class WebDavService internal constructor(
     override suspend fun getUserInfo(): UserInfo {
         return UserInfo(
             name = credentials.username,
-            emailAddress = null
+            emailAddress = null,
+            accountId = null
         )
     }
 

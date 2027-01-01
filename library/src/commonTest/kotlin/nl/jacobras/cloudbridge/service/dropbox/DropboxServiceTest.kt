@@ -40,6 +40,7 @@ import nl.jacobras.cloudbridge.model.CloudFolder
 import nl.jacobras.cloudbridge.model.CloudItemId
 import nl.jacobras.cloudbridge.model.FolderPath
 import nl.jacobras.cloudbridge.model.ListCursor
+import nl.jacobras.cloudbridge.model.UserInfo
 import nl.jacobras.cloudbridge.model.asFilePath
 import nl.jacobras.cloudbridge.model.asFolderPath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
@@ -73,6 +74,35 @@ class DropboxServiceTest {
 
         assertFailure { service.getUserInfo() }
             .isInstanceOf<CloudBridgeException.NotAuthenticatedException>()
+        assertThat(engine.requestHistory).single().given {
+            assertThat(it.method).isEqualTo(HttpMethod.Post)
+            assertThat(it.url.toString()).isEqualTo("https://api.dropboxapi.com/2/users/get_current_account")
+        }
+    }
+
+    @Test
+    fun `get user info`() = runTest {
+        val engine = MockEngine {
+            respond(
+                content = """{"account_id":"dbid:AAH4f99T0taONIb-OurWxbNQ6ywGRopQngc","name":{"display_name":"Jane Doe"},"email":"jane@example.com"}""",
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val service = DropboxService(
+            clientInfo = testClientInfo,
+            token = CloudAccessToken("valid"),
+            httpClientOverride = HttpClient(engine) { applyDefaults() }
+        )
+
+        val userInfo = service.getUserInfo()
+
+        assertThat(userInfo).isEqualTo(
+            UserInfo(
+                name = "Jane Doe",
+                emailAddress = "jane@example.com",
+                accountId = "dbid:AAH4f99T0taONIb-OurWxbNQ6ywGRopQngc"
+            )
+        )
         assertThat(engine.requestHistory).single().given {
             assertThat(it.method).isEqualTo(HttpMethod.Post)
             assertThat(it.url.toString()).isEqualTo("https://api.dropboxapi.com/2/users/get_current_account")

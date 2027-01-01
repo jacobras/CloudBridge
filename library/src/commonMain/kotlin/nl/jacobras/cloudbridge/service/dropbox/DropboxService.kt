@@ -140,7 +140,8 @@ public class DropboxService internal constructor(
         val response = api.getUserInfo()
         UserInfo(
             name = response.name?.displayName,
-            emailAddress = response.emailAddress
+            emailAddress = response.emailAddress,
+            accountId = response.accountId
         )
     }
 

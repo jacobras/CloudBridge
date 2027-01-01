@@ -35,6 +35,7 @@ import nl.jacobras.cloudbridge.model.CloudFolder
 import nl.jacobras.cloudbridge.model.CloudItemId
 import nl.jacobras.cloudbridge.model.FolderPath
 import nl.jacobras.cloudbridge.model.ListCursor
+import nl.jacobras.cloudbridge.model.UserInfo
 import nl.jacobras.cloudbridge.model.asFilePath
 import nl.jacobras.cloudbridge.model.asFolderPath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
@@ -72,6 +73,24 @@ class WebDavServiceTest {
             assertThat(it.method).isEqualTo(HttpMethod.Put)
             assertThat(it.url.toString()).isEqualTo("https://webdav.example.com/server.php/Notes%20for%20Android/big.txt")
         }
+    }
+
+    @Test
+    fun `get user info has no account id`() = runTest {
+        val engine = MockEngine { respond(content = "") }
+        val service = WebDavService(
+            credentials = WebDavCredentials(
+                serverUrl = "https://webdav.example.com/server.php",
+                username = "user",
+                password = "pass"
+            ),
+            httpClient = HttpClient(engine) { applyDefaults() }
+        )
+
+        assertThat(service.getUserInfo()).isEqualTo(
+            UserInfo(name = "user", emailAddress = null, accountId = null)
+        )
+        assertThat(engine.requestHistory).isEmpty()
     }
 
     @Test

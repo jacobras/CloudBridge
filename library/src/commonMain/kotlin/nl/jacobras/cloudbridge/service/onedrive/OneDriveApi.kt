@@ -241,6 +241,9 @@ internal data class GraphBatchSubResponse(
 
 @Serializable
 internal data class OneDriveUserInfo(
+    @SerialName("sub")
+    val sub: String? = null,
+
     @SerialName("givenname")
     val givenName: String? = null,
 

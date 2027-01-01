@@ -46,7 +46,11 @@ try {
     val userInfo = service.getUserInfo()
     println(userInfo.name)
     println(userInfo.emailAddress)
+    println(userInfo.accountId)
 } catch (e: CloudBridgeException) {
     // Handle...
 }
 ```
+
+To identify the user, prefer `accountId` over `emailAddress`, as the email address can change. Only
+compare ids from the same service. WebDAV has none, so `accountId` is `null` there.

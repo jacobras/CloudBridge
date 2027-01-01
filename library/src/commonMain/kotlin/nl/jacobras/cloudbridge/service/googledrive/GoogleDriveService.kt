@@ -125,7 +125,8 @@ public class GoogleDriveService internal constructor(
         val response = api.getUserInfo()
         UserInfo(
             name = response.user?.name,
-            emailAddress = response.user?.emailAddress
+            emailAddress = response.user?.emailAddress,
+            accountId = response.user?.permissionId
         )
     }
 
