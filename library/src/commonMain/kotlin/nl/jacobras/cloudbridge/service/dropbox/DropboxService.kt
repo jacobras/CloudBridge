@@ -33,6 +33,7 @@ import nl.jacobras.cloudbridge.batch.BatchTextUploadCloudService
 import nl.jacobras.cloudbridge.batch.BatchTextUploadEntry
 import nl.jacobras.cloudbridge.batch.BatchUploadProgress
 import nl.jacobras.cloudbridge.batch.BatchUploadResult
+import nl.jacobras.cloudbridge.conditional.ConditionalUpdateCloudService
 import nl.jacobras.cloudbridge.delta.DeletedDeltaChange
 import nl.jacobras.cloudbridge.delta.DeltaCloudService
 import nl.jacobras.cloudbridge.delta.DeltaCursor
@@ -93,6 +94,7 @@ public class DropboxService internal constructor(
     onTokenRefreshed = onTokenRefreshed,
     clock = clock
 ), DeltaCloudService,
+    ConditionalUpdateCloudService,
     BatchBinaryUploadCloudService,
     BatchTextUploadCloudService,
     BatchMoveCloudService {
@@ -349,6 +351,44 @@ public class DropboxService internal constructor(
             onProgress = onProgress
         ).toCloudFile()
     }
+
+    override suspend fun updateFileIfUnchanged(
+        id: CloudItemId,
+        content: String,
+        expectedRevision: String
+    ): CloudFile {
+        return tryCall(id.value, isWrite = true) {
+            val response = api.uploadFile(
+                arguments = dropboxApiArg(conditionalUpdateArg(id, expectedRevision)),
+                content = content.encodeUtf8()
+            )
+            response.toCloudFile()
+        }
+    }
+
+    override suspend fun updateFileIfUnchanged(
+        id: CloudItemId,
+        source: suspend () -> Source,
+        expectedRevision: String,
+        sizeInBytes: Long?,
+        mimeType: String,
+        onProgress: ((bytesSent: Long, totalBytes: Long?) -> Unit)?
+    ): CloudFile {
+        return upload(
+            arg = conditionalUpdateArg(id, expectedRevision),
+            source = source,
+            sizeInBytes = sizeInBytes,
+            onProgress = onProgress
+        ).toCloudFile()
+    }
+
+    private fun conditionalUpdateArg(id: CloudItemId, expectedRevision: String) = DropboxUploadArg(
+        path = id.value,
+        mode = Mode.Update(expectedRevision),
+        // Otherwise Dropbox could save a "conflicted copy" instead of failing.
+        autoRename = false,
+        strictConflict = true
+    )
 
     /**
      * Uploads [source] in a single request if it fits in one chunk, otherwise in an upload session.

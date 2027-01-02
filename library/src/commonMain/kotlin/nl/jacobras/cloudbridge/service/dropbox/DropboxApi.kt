@@ -8,9 +8,17 @@ import de.jensklingenberg.ktorfit.http.Headers
 import de.jensklingenberg.ktorfit.http.POST
 import de.jensklingenberg.ktorfit.http.Streaming
 import io.ktor.client.statement.HttpStatement
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import nl.jacobras.cloudbridge.auth.TokenResponse
 
 /**
@@ -212,7 +220,10 @@ internal data class DropboxUploadArg(
     val autoRename: Boolean = true,
 
     @SerialName("mute")
-    val mute: Boolean = false
+    val mute: Boolean = false,
+
+    @SerialName("strict_conflict")
+    val strictConflict: Boolean = false
 )
 
 @Serializable
@@ -309,16 +320,31 @@ internal data class FinishBatchResultEntry(
     val failure: JsonObject? = null
 )
 
-@Serializable
-internal enum class Mode {
-    @SerialName("add")
-    Add,
+@Serializable(with = ModeSerializer::class)
+internal sealed interface Mode {
+    data object Add : Mode
 
-    @SerialName("overwrite")
-    Overwrite,
+    data object Overwrite : Mode
 
-    @SerialName("update")
-    Update
+    data class Update(val rev: String) : Mode
+}
+
+internal object ModeSerializer : KSerializer<Mode> {
+    override val descriptor: SerialDescriptor = JsonElement.serializer().descriptor
+
+    override fun serialize(encoder: Encoder, value: Mode) {
+        val json = when (value) {
+            Mode.Add -> JsonPrimitive("add")
+            Mode.Overwrite -> JsonPrimitive("overwrite")
+            is Mode.Update -> buildJsonObject {
+                put(".tag", "update")
+                put("update", value.rev)
+            }
+        }
+        encoder.encodeSerializableValue(JsonElement.serializer(), json)
+    }
+
+    override fun deserialize(decoder: Decoder): Mode = error("Mode is never received")
 }
 
 @Serializable
