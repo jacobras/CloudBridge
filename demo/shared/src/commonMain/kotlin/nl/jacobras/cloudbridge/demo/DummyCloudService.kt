@@ -75,7 +75,7 @@ class DummyCloudService(
             throw CloudBridgeException.NotAuthenticatedException()
         }
 
-        return UserInfo(name = "Dummy", emailAddress = "dummy@example.com")
+        return UserInfo(name = "Dummy", emailAddress = "dummy@example.com", accountId = "dummy")
     }
 
     override suspend fun listFiles(path: FolderPath, cursor: ListCursor?): ListResult {

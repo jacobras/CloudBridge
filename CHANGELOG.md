@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `UserInfo.accountId`, the preferred way to identify the user instead of the email address, for
+  example to detect that another account was connected. Filled by Dropbox, Google Drive and
+  OneDrive, `null` for WebDAV.
+
+### Changed
+
+- **Breaking:** `UserInfo`'s constructor and `copy()` have a new `accountId` parameter.
+
 ## [0.16.0] - 2026-12-14
 
 ### Added

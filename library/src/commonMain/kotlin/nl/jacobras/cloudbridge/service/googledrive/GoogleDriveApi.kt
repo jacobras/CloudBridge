@@ -134,7 +134,10 @@ internal data class UserInfo(
     val name: String? = null,
 
     @SerialName("emailAddress")
-    val emailAddress: String? = null
+    val emailAddress: String? = null,
+
+    @SerialName("permissionId")
+    val permissionId: String? = null
 )
 
 @Serializable

@@ -37,6 +37,7 @@ import nl.jacobras.cloudbridge.model.CloudFolder
 import nl.jacobras.cloudbridge.model.CloudItemId
 import nl.jacobras.cloudbridge.model.FolderPath
 import nl.jacobras.cloudbridge.model.ListCursor
+import nl.jacobras.cloudbridge.model.UserInfo
 import nl.jacobras.cloudbridge.model.asFilePath
 import nl.jacobras.cloudbridge.model.asFolderPath
 import nl.jacobras.cloudbridge.ratelimit.RateLimiter
@@ -86,6 +87,35 @@ class GoogleDriveServiceTest {
 
         assertFailure { service.getUserInfo() }
             .isInstanceOf<CloudBridgeException.NotAuthenticatedException>()
+        assertThat(engine.requestHistory).single().given {
+            assertThat(it.method).isEqualTo(HttpMethod.Get)
+            assertThat(it.url.toString()).isEqualTo("https://www.googleapis.com/drive/v3/about?fields=user")
+        }
+    }
+
+    @Test
+    fun `get user info`() = runTest {
+        val engine = MockEngine {
+            respond(
+                content = """{"user":{"displayName":"Jane Doe","emailAddress":"jane@example.com","permissionId":"01234567890123456789"}}""",
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val service = GoogleDriveService(
+            clientInfo = testClientInfo,
+            token = CloudAccessToken("valid"),
+            httpClientOverride = HttpClient(engine) { applyDefaults() }
+        )
+
+        val userInfo = service.getUserInfo()
+
+        assertThat(userInfo).isEqualTo(
+            UserInfo(
+                name = "Jane Doe",
+                emailAddress = "jane@example.com",
+                accountId = "01234567890123456789"
+            )
+        )
         assertThat(engine.requestHistory).single().given {
             assertThat(it.method).isEqualTo(HttpMethod.Get)
             assertThat(it.url.toString()).isEqualTo("https://www.googleapis.com/drive/v3/about?fields=user")

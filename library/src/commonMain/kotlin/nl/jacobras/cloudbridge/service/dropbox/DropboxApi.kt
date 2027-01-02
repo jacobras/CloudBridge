@@ -122,6 +122,9 @@ internal interface DropboxApi {
 
 @Serializable
 internal data class DropboxUserInfo(
+    @SerialName("account_id")
+    val accountId: String? = null,
+
     @SerialName("name")
     val name: DropboxUserInfoName? = null,
 

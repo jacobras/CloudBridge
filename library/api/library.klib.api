@@ -431,8 +431,10 @@ final class nl.jacobras.cloudbridge.model/ListResult { // nl.jacobras.cloudbridg
 }
 
 final class nl.jacobras.cloudbridge.model/UserInfo { // nl.jacobras.cloudbridge.model/UserInfo|null[0]
-    constructor <init>(kotlin/String?, kotlin/String?) // nl.jacobras.cloudbridge.model/UserInfo.<init>|<init>(kotlin.String?;kotlin.String?){}[0]
+    constructor <init>(kotlin/String?, kotlin/String?, kotlin/String?) // nl.jacobras.cloudbridge.model/UserInfo.<init>|<init>(kotlin.String?;kotlin.String?;kotlin.String?){}[0]
 
+    final val accountId // nl.jacobras.cloudbridge.model/UserInfo.accountId|{}accountId[0]
+        final fun <get-accountId>(): kotlin/String? // nl.jacobras.cloudbridge.model/UserInfo.accountId.<get-accountId>|<get-accountId>(){}[0]
     final val emailAddress // nl.jacobras.cloudbridge.model/UserInfo.emailAddress|{}emailAddress[0]
         final fun <get-emailAddress>(): kotlin/String? // nl.jacobras.cloudbridge.model/UserInfo.emailAddress.<get-emailAddress>|<get-emailAddress>(){}[0]
     final val name // nl.jacobras.cloudbridge.model/UserInfo.name|{}name[0]
@@ -440,7 +442,8 @@ final class nl.jacobras.cloudbridge.model/UserInfo { // nl.jacobras.cloudbridge.
 
     final fun component1(): kotlin/String? // nl.jacobras.cloudbridge.model/UserInfo.component1|component1(){}[0]
     final fun component2(): kotlin/String? // nl.jacobras.cloudbridge.model/UserInfo.component2|component2(){}[0]
-    final fun copy(kotlin/String? = ..., kotlin/String? = ...): nl.jacobras.cloudbridge.model/UserInfo // nl.jacobras.cloudbridge.model/UserInfo.copy|copy(kotlin.String?;kotlin.String?){}[0]
+    final fun component3(): kotlin/String? // nl.jacobras.cloudbridge.model/UserInfo.component3|component3(){}[0]
+    final fun copy(kotlin/String? = ..., kotlin/String? = ..., kotlin/String? = ...): nl.jacobras.cloudbridge.model/UserInfo // nl.jacobras.cloudbridge.model/UserInfo.copy|copy(kotlin.String?;kotlin.String?;kotlin.String?){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // nl.jacobras.cloudbridge.model/UserInfo.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // nl.jacobras.cloudbridge.model/UserInfo.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // nl.jacobras.cloudbridge.model/UserInfo.toString|toString(){}[0]
